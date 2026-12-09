@@ -14,15 +14,16 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
-#include <optional>
-#include <chrono>
 #endif
 
 REFLEX_EXPORT namespace reflex
@@ -49,19 +50,19 @@ REFLEX_EXPORT namespace reflex
     {
       return _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{});
     }
-    constexpr auto operator()(std::string_view s) const
-        noexcept(noexcept(
-            _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{})))
+    constexpr auto operator()(std::string_view s) const noexcept(noexcept(
+        _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{})))
       requires(spec_parsable_c<T>)
     {
-      return _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{});
+      return _tag_invoke_cpo::tag_invoke(
+          Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{});
     }
-    constexpr auto operator()(std::string_view s, constant_wrapper<Spec>) const
-        noexcept(noexcept(
-            _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{})))
+    constexpr auto operator()(std::string_view s, constant_wrapper<Spec>) const noexcept(noexcept(
+        _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{})))
       requires(spec_parsable_c<T>)
     {
-      return _tag_invoke_cpo::tag_invoke(Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{});
+      return _tag_invoke_cpo::tag_invoke(
+          Parse, s, std::type_identity<T>{}, constant_wrapper<Spec>{});
     }
   };
 
@@ -191,6 +192,14 @@ REFLEX_EXPORT namespace reflex
     return {std::string(s), s.data() + s.size()};
   };
 
+  /// A path is a string the operating system interprets, so parsing keeps the
+  /// whole input, separators and all. Not constexpr: path's constructor allocates.
+  inline parse_result<std::filesystem::path> tag_invoke(
+      tag_t<Parse>, std::string_view s, std::type_identity<std::filesystem::path>) noexcept
+  {
+    return {std::filesystem::path(s), s.data() + s.size()};
+  }
+
   /** @brief parsing into an optional yields an engaged one
    *
    * An optional says the value may be absent from the input, not that a value
@@ -204,7 +213,8 @@ REFLEX_EXPORT namespace reflex
    */
   template <constant_string Spec, typename T>
   constexpr parse_result<std::optional<T>> tag_invoke(
-      tag_t<Parse>, std::string_view s, std::type_identity<std::optional<T>>, constant_wrapper<Spec>)
+      tag_t<Parse>, std::string_view s, std::type_identity<std::optional<T>>,
+      constant_wrapper<Spec>)
   {
     auto parsed = reflex::parse<T, Spec>(s);
     if(not parsed)
@@ -280,15 +290,19 @@ REFLEX_EXPORT namespace reflex
       double           nanoseconds;
     };
     static constexpr std::array units{
-        unit{"min", 60.0 * 1e9}, unit{"ns", 1.0},  unit{"us", 1e3},
-        unit{"ms", 1e6},         unit{"h", 3600.0 * 1e9}, unit{"s", 1e9},
+        unit{"min", 60.0 * 1e9  },
+        unit{"ns",  1.0         },
+        unit{"us",  1e3         },
+        unit{"ms",  1e6         },
+        unit{"h",   3600.0 * 1e9},
+        unit{"s",   1e9         },
     };
 
     using target_period = typename Duration::period;
     // A bare number is in the destination's own units, which is this ratio
     // expressed in nanoseconds.
-    double scale = 1e9 * double(target_period::num) / double(target_period::den);
-    const char* end = number.end();
+    double      scale = 1e9 * double(target_period::num) / double(target_period::den);
+    const char* end   = number.end();
     for(unit const& u : units)
     {
       if(suffix.starts_with(u.name))
@@ -308,7 +322,6 @@ REFLEX_EXPORT namespace reflex
     typename T::clock;
     typename T::duration;
   };
-
 
   template <constant_string Spec, time_point_c TimePoint>
   constexpr parse_result<TimePoint> tag_invoke(

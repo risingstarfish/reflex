@@ -55,6 +55,17 @@ TEST_CASE("reflex::parse: base types")
     CHECK(result.value() == "hello");
     CHECK(result.end() == input + 5);
   }
+  SUBCASE("filesystem::path")
+  {
+    // A path keeps the whole input, separators and all. Not constexpr: path's
+    // constructor allocates.
+    static_assert(parsable_c<std::filesystem::path>);
+    constexpr auto input  = "/etc/app/config.d.yaml";
+    const auto     result = parse<std::filesystem::path>(input);
+    REQUIRE(result.has_value());
+    CHECK(result.value() == std::filesystem::path{"/etc/app/config.d.yaml"});
+    CHECK(result.end() == input + 22);
+  }
   SUBCASE("bool - true")
   {
     constexpr auto input  = "true";
@@ -202,6 +213,10 @@ TEST_CASE("reflex::parse: an optional target holds what was parsed")
   CHECK_EQ(*parse<std::optional<int>>("12"), std::optional{12});
   CHECK_EQ(*parse_strict<std::optional<int>>("12"), std::optional{12});
   CHECK_EQ(*parse_strict<std::optional<std::string>>("hello"), std::optional{std::string{"hello"}});
+  // The optional overload is constexpr and the path overload cannot be; the
+  // call only has to work when not constant-evaluated.
+  CHECK_EQ(*parse_strict<std::optional<std::filesystem::path>>("/tmp/x"),
+           std::optional{std::filesystem::path{"/tmp/x"}});
 
   CHECK_FALSE(parse<std::optional<int>>("abc"));
   CHECK_FALSE(parse_strict<std::optional<int>>("12abc"));
