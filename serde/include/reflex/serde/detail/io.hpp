@@ -9,6 +9,7 @@
 #include <charconv>
 #include <concepts>
 #include <cstddef>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -301,11 +302,23 @@ REFLEX_EXPORT namespace reflex::serde::detail
   //
   // 64 bytes covers the shortest round-trip form of every type to_chars accepts
   // here, so the result is never truncated.
+  //
+  // Not every floating type has a to_chars overload — std::float128_t, which
+  // bson::decimal128 is, has none in any standard library — so where the call
+  // does not exist, format writes the value instead. It is specified to produce
+  // the same shortest-round-trip form, so the bytes match the direct path.
   template <typename Ser, typename N> void write_digits(Ser& ser, N value)
   {
-    char       buf[64];
-    const auto r = std::to_chars(buf, buf + sizeof(buf), value);
-    ser.write_raw(std::string_view{buf, static_cast<std::size_t>(r.ptr - buf)});
+    char buf[64];
+    if constexpr(requires { std::to_chars(buf, buf + sizeof(buf), value); })
+    {
+      const auto r = std::to_chars(buf, buf + sizeof(buf), value);
+      ser.write_raw(std::string_view{buf, static_cast<std::size_t>(r.ptr - buf)});
+    }
+    else
+    {
+      ser.write_raw(std::format("{}", value));
+    }
   }
 
   // Appends to a sequence destination: one that grows takes push_back, a
