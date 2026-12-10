@@ -158,6 +158,50 @@ forms: `"-f/--flag"`.  If only a long option is needed write `"--flag"`.
 [[= cli::option{"-o,--output",  "Output file."}]] std::string output;
 ```
 
+### Names on the command line
+
+An argument, a sub-command and an environment variable each take their name from
+the member that declares it, converted to the case that form uses:
+
+```cpp
+[[= cli::argument{"Where to sync from."}]] std::string sync_from;   // sync-from
+
+[[= cli::env{"", "Where to log."}]]
+cli::env_var<std::string> log_file;                                // LOG_FILE
+```
+
+A `cli::option` is the exception.  Its switches are written out in the
+annotation, so its member name never reaches the command line.
+
+#### Reserved words
+
+No member can be named `import`, so a word the language has taken is spelled in
+the source with the `_cli_` mark.  The mark says *this identifier stands for the
+word after it*, and is never part of the name the command line sees:
+
+```cpp
+struct [[= cli::command{"Module tool."}]] modules
+{
+  struct [[= cli::command{"Import a module."}]]
+  {
+    [[= cli::argument{"Module name."}]] std::string name;
+    int operator()() const { … }
+  } _cli_import;    // typed, listed and completed as: import
+
+  [[= cli::argument{"What to print."}]] std::string _cli_template;
+};
+```
+
+The mark comes off before the case conversion, so `_cli_sync_from` is
+`sync-from` rather than `-cli-sync-from`, and `_cli_target` is `TARGET` rather
+than `_CLI_TARGET`.  It works on a member function sub-command and on a
+function's parameters the same way.
+
+Two members that shed the mark into one name are refused at compile time, at the
+later declaration: `sync` beside `_cli_sync` is two declarations and one command,
+and the second could never be typed.  A member that is the mark alone, `_cli_`,
+is refused for the same reason — it would name nothing.
+
 ### Sub-commands
 
 Nest annotated structs as members.  Each nested struct becomes a sub-command.
@@ -217,6 +261,7 @@ sub-command is refused at compile time, not ignored.
 | a parameter that is itself a sub-command | a member function is a leaf, use a nested struct |
 | a non-public member function | the parser reaches a sub-command from outside the command |
 | two annotated overloads | they share one name, so only the first could be reached |
+| a member whose name matches one already taken, `_cli_draw` beside `draw` | same, one of the two would never be typed |
 
 A member function **template** cannot be a sub-command and cannot be diagnosed
 either, so it is silently not one: `annotations_of` accepts a function but not a

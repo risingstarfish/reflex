@@ -129,9 +129,11 @@ REFLEX_EXPORT namespace reflex::cli::detail
               .description = static_cast<completion_description_type>(help)});
     };
 
+    // The name the shell is answering for, mark shed: a command named after a
+    // reserved word is spelled on the command line without the mark.
+    const auto program = cli::detail::without_keyword_prefix(identifier_of(decay(^^Cli)));
     cli::detail::process_cmdline<false, true, config.max_width>(
-        cli, identifier_of(decay(^^Cli)), identifier_of(decay(^^Cli)), words.begin(), words.end(),
-        [&](auto const& trackers) {
+        cli, program, program, words.begin(), words.end(), [&](auto const& trackers) {
           const auto  state      = trackers.state;
           const auto  view       = trackers.current.view;
           const auto  value_view = trackers.current.value_view;

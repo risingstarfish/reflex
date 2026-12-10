@@ -333,7 +333,7 @@ TEST_CASE("reflex::cli: a callable runs as a command")
     const auto [out, err] =
         testutils::capture_out_err([] { CHECK_EQ(cli::run<^^stars>({"stars"sv, "--help"sv}), 0); });
     CHECK_NE(out.find("Print a line of stars."), std::string::npos);
-    CHECK_NE(out.find("count            How many stars."), std::string::npos);
+    CHECK_NE(out.find("count                    How many stars."), std::string::npos);
   }
 }
 
@@ -424,20 +424,21 @@ TEST_CASE("reflex::cli: a hybrid command lists both kinds of sub-command")
       testutils::capture_out_err([] { CHECK_EQ(cli::run(shapes{}, {"shapes"sv, "--help"sv}), 0); });
   CHECK(err.empty());
   CHECK_EQ(
-      out, "USAGE: shapes ARGUMENTS... [OPTIONS...]\n"
+      out, "USAGE: shapes <COMMAND> [OPTIONS...]\n"
            "\n"
            "Shape tool.\n"
            "\n"
-           "OPTIONS:\n"
-           "  -w, --width          How wide.\n"
-           "  --help               Print this message and exit.\n"
-           "  --install-completion Install shell completion.\n"
-           "  --show-completion    Show shell completion.\n"
-           "\n"
            "COMMANDS:\n"
-           "  row              Draw a row of dots.\n"
-           "  report           Report the width.\n"
-           "  nested           A nested struct sub-command.\n"
+           "  row                      Draw a row of dots.\n"
+           "  report                   Report the width.\n"
+           "  nested                   A nested struct sub-command.\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -w, --width              How wide.\n"
+           "  --help                   Print this message and exit.\n"
+           "  --install-completion     Install shell completion.\n"
+           "  --show-completion        Show shell completion.\n"
+           "\n"
            "\n");
 }
 
@@ -447,7 +448,10 @@ TEST_CASE("reflex::cli: a member function sub-command prints its own usage")
       [] { CHECK_EQ(cli::run(shapes{}, {"shapes"sv, "row"sv, "--help"sv}), 0); });
   CHECK(err.empty());
   CHECK_NE(out.find("Draw a row of dots."), std::string::npos);
-  CHECK_NE(out.find("glyph            Which character."), std::string::npos);
+  // A member function sub-command is parsed without the completion built-ins, so
+  // its name column is the 16-character minimum plus the padding, not the 20 that
+  // `--install-completion` forces on a top-level command.
+  CHECK_NE(out.find("glyph                Which character."), std::string::npos);
 }
 
 TEST_CASE("reflex::cli: a function command prints its usage")
@@ -456,18 +460,18 @@ TEST_CASE("reflex::cli: a function command prints its usage")
       testutils::capture_out_err([] { CHECK_EQ(cli::run<^^dots>({"dots"sv, "--help"sv}), 0); });
   CHECK(err.empty());
   CHECK_EQ(
-      out, "USAGE: dots ARGUMENTS... [OPTIONS...]\n"
+      out, "USAGE: dots <ARGUMENTS...> [OPTIONS...]\n"
            "\n"
            "Print a line of dots.\n"
            "\n"
            "ARGUMENTS:\n"
-           "  count            How many dots.\n"
+           "  count                    How many dots.\n"
            "\n"
            "OPTIONS:\n"
-           "  -r, --repeat         Repeat the line.\n"
-           "  --help               Print this message and exit.\n"
-           "  --install-completion Install shell completion.\n"
-           "  --show-completion    Show shell completion.\n"
+           "  -r, --repeat             Repeat the line.\n"
+           "  --help                   Print this message and exit.\n"
+           "  --install-completion     Install shell completion.\n"
+           "  --show-completion        Show shell completion.\n"
            "\n"
            "\n");
 }

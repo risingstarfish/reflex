@@ -19,15 +19,16 @@ REFLEX_EXPORT namespace reflex::shell
 
   public:
     shell(Cli&& cli, std::size_t history_page_size = default_history_page_size)
-        : prompt_(std::format("{}> ", identifier_of(cli_type))),
+        : prompt_(
+              std::format("{}> ", cli::detail::without_keyword_prefix(identifier_of(cli_type)))),
           history_page_size_(std::max(1uz, history_page_size)), cli_(std::forward<Cli>(cli))
     {}
 
     int run()
     {
-      line_type                      line;
-      cli::word_vector<Config>       args{};
-      term<Cli, Config>              reader{std::ref(cli_), prompt_, history_page_size_};
+      line_type                line;
+      cli::word_vector<Config> args{};
+      term<Cli, Config>        reader{std::ref(cli_), prompt_, history_page_size_};
       while(true)
       {
         std::cout << prompt_;
@@ -45,8 +46,9 @@ REFLEX_EXPORT namespace reflex::shell
         }
         if(!args.empty())
         {
-          const auto rc =
-              reflex::cli::detail::process(cli_, identifier_of(cli_type), args.begin(), args.end());
+          const auto rc = reflex::cli::detail::process(
+              cli_, cli::detail::without_keyword_prefix(identifier_of(cli_type)), args.begin(),
+              args.end());
           if(rc != 0)
           {
             std::cerr << "Error: command exited with code " << rc << "\n";

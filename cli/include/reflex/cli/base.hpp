@@ -57,12 +57,13 @@
  * member functions.
  *
  * Two further limits on a member function sub-command: it has to be public,
- * because the parser reaches it from outside, and two annotated overloads are
- * refused, because they would share one name and only the first could be
- * reached. A member function *template* cannot be one at all and cannot be
- * diagnosed either: annotations_of accepts a function but not a function
- * template, and throws on one, so an annotated member function template is
- * simply not seen.
+ * because the parser reaches it from outside, and two members are refused when
+ * they share the name the command line types, because only the first could be
+ * reached — which is about more than the identifier, since a name spelled with
+ * the reserved-word mark sheds it. A member function *template* cannot be one
+ * at all and cannot be diagnosed either: annotations_of accepts a function but
+ * not a function template, and throws on one, so an annotated member function
+ * template is simply not seen.
  *
  * The help listing sections options with marker members: a
  * `static constexpr cli::section` declared between options titles the options
@@ -253,6 +254,51 @@ REFLEX_EXPORT namespace reflex::cli
   [[= option{"--show-completion", "Show shell completion."}
           .flag()]] constexpr bool show_completion_option{false};
 
+  /** @brief the prefix marking a member name as the spelling of a C++ reserved word
+   *
+   * No member can be named `import`, so the prefix is the spelling that
+   * reaches the source. It marks the member and is never part of the name on
+   * the command line: `_cli_import` is displayed, matched, and completed as
+   * `import`.
+   */
+  inline constexpr std::string_view keyword_prefix = "_cli_";
+
+  /** @brief @p name with @p keyword_prefix cleaved off, when it carries one
+   *
+   * Deliberately free of diagnostics, and so usable on a name read out of a
+   * reflection at run time, where a marked name has already been refused at the
+   * declaration that carried it. What is left when the mark names nothing is the
+   * empty string, which no caller can match: refuse_empty_keyword_name is where
+   * that gets caught.
+   */
+  constexpr std::string_view without_keyword_prefix(std::string_view name)
+  {
+    return name.starts_with(keyword_prefix) ? name.substr(keyword_prefix.size()) : name;
+  }
+
+  /** @brief refuse a command line name that @p keyword_prefix left empty
+   *
+   * A marked name holding nothing past the prefix names nothing the command line
+   * could ever type, so it is refused rather than left to match the empty string.
+   */
+  consteval void refuse_empty_keyword_name(std::string_view name, std::source_location loc)
+  {
+    const_assert(
+        not name.empty(), "'_cli_' names nothing, give the command line the rest of the name", loc);
+  }
+
+  /** @brief the name @p mem carries on the command line
+   *
+   * Kebab-cased, and with the reserved-word prefix cleaved off: the identifier
+   * is the C++ spelling, this is the CLI one.
+   */
+  consteval std::string_view display_name_of(std::meta::info mem)
+  {
+    const auto name = without_keyword_prefix(identifier_of(mem));
+    refuse_empty_keyword_name(name, source_location_of(mem));
+    return constant_string{caseconv::to_kebab_case(name)};
+  }
+
   template <typename Self, typename AnnotationT> struct base_info
   {
     std::meta::info member;
@@ -289,7 +335,7 @@ REFLEX_EXPORT namespace reflex::cli
     }
     consteval std::string_view display_name() const
     {
-      return constant_string{caseconv::to_kebab_case(identifier_of(member))};
+      return display_name_of(member);
     }
     consteval decltype(auto) help() const
     {
@@ -418,7 +464,9 @@ REFLEX_EXPORT namespace reflex::cli
       {
         return *annotation.variable;
       }
-      return constant_string{caseconv::to_upper_snake_case(identifier_of(member))};
+      const auto name = without_keyword_prefix(identifier_of(member));
+      refuse_empty_keyword_name(name, source_location());
+      return constant_string{caseconv::to_upper_snake_case(name)};
     }
   };
 
@@ -439,6 +487,38 @@ REFLEX_EXPORT namespace reflex::cli
     message += ' ';
     message += reason;
     const_assert(false, message, loc);
+  }
+
+  /** @brief refuse @p mem a command line name that @p seen already hands out
+   *
+   * Whatever the command line looks up by name reaches the first member carrying
+   * it, so two members sharing one name leave the later one unreachable. The C++
+   * spelling keeps the two declarations apart, which is what makes the collision
+   * hard to see: `sync` and `_cli_sync` are two members naming one command, and
+   * the mark is there because the word is reserved, not because the author meant
+   * two commands.
+   *
+   * @p kind names what is colliding, and @p name_of is how that kind of member
+   * spells the name the command line sees.
+   */
+  template <typename NameOf>
+  consteval void refuse_duplicate_name(
+      std::span<std::meta::info const> seen,
+      std::meta::info                  mem,
+      std::string_view                 kind,
+      NameOf                           name_of)
+  {
+    const auto name = name_of(mem);
+    if(std::ranges::any_of(
+           seen, [&](auto other) { return has_identifier(other) and name_of(other) == name; }))
+    {
+      std::string message{"two "};
+      message += kind;
+      message += " cannot share the name '";
+      message += name;
+      message += "', give one of them a name of its own";
+      const_assert(false, message, source_location_of(mem));
+    }
   }
 
   /** @brief the function a command names
@@ -658,16 +738,11 @@ REFLEX_EXPORT namespace reflex::cli
               is_accessible(mem, meta::access_context::current()),
               "a sub-command must be reachable from outside its command, make it public",
               source_location_of(mem));
-          // Two annotated overloads share one name, so only the first would
-          // ever be reachable and the rest would be dead.
-          const_assert(
-              std::ranges::none_of(
-                  sub_commands,
-                  [&](auto other) {
-                    return has_identifier(other) and identifier_of(other) == identifier_of(mem);
-                  }),
-              "two sub-commands cannot share a name, give the overload a name of its own",
-              source_location_of(mem));
+          // Two overloads share one identifier, and a marked name shares it with
+          // the plain spelling of the same word, so only the first would ever be
+          // reachable and the rest would be dead.
+          refuse_duplicate_name(
+              sub_commands, mem, "sub-commands", [](auto m) { return display_name_of(m); });
           sub_commands.push_back(mem);
         }
         continue;
@@ -712,6 +787,10 @@ REFLEX_EXPORT namespace reflex::cli
         auto type = type_of(mem);
         if(is_class_type(type) and meta::has_annotation(type, ^^command))
         {
+          // Distinct identifiers, one command: `sync` beside `_cli_sync` would
+          // leave the second never typed.
+          refuse_duplicate_name(
+              sub_commands, mem, "sub-commands", [](auto m) { return display_name_of(m); });
           sub_commands.push_back(mem);
         }
         else
@@ -726,6 +805,11 @@ REFLEX_EXPORT namespace reflex::cli
           auto AT = decay(type_of(constant_of(a)));
           if(AT == ^^argument)
           {
+            // Arguments are filled by position, so a shared name costs nothing
+            // at the parse. It still prints twice in help and names nothing in a
+            // missing-argument message, which is what the reader has to go on.
+            refuse_duplicate_name(
+                arguments, mem, "arguments", [](auto m) { return display_name_of(m); });
             arguments.push_back(mem);
           }
           else if(AT == ^^option)
@@ -758,10 +842,17 @@ REFLEX_EXPORT namespace reflex::cli
           }
           else if(AT == ^^command)
           {
+            refuse_duplicate_name(
+                sub_commands, mem, "sub-commands", [](auto m) { return display_name_of(m); });
             sub_commands.push_back(mem);
           }
           else if(AT == ^^env)
           {
+            // Two members reading one variable is one variable, and the help
+            // listing offers the reader no way to tell them apart.
+            refuse_duplicate_name(env_vars, mem, "environment variables", [](auto m) {
+              return env_info{m}.display_name();
+            });
             env_vars.push_back(mem);
           }
         }
@@ -820,11 +911,6 @@ REFLEX_EXPORT namespace reflex::cli
     static constexpr auto s_cmds = command_info::from_info_range(std::get<2>(raw));
     static constexpr auto envs   = env_info::from_info_range(std::get<3>(raw));
     return std::tuple{args, opts, s_cmds, envs};
-  }
-
-  consteval std::string_view display_name_of(std::meta::info mem)
-  {
-    return constant_string{caseconv::to_kebab_case(identifier_of(mem))};
   }
 
   /** @brief fold @p text into lines no wider than @p width columns
