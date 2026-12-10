@@ -99,6 +99,7 @@
 #include <reflex/core.hpp>
 #include <reflex/heapless/vector.hpp>
 
+#include <expected>
 #include <iostream>
 #endif
 
@@ -200,6 +201,14 @@ REFLEX_EXPORT namespace reflex::cli
       return *this;
     }
 
+    /** @brief the switches spelling split into short and long form
+     *
+     * A comma puts the short form first and the long second; a side left
+     * empty matches nothing, which is how an option spelled with one switch
+     * works. Without a comma the leading `--` says the long form — the check
+     * reads the front rather than a fixed index, so an empty or single
+     * character spelling answers empty instead of reading past the end.
+     */
     constexpr std::tuple<std::string_view, std::string_view> split_switches() const
     {
       static constexpr auto npos  = std::string_view::npos;
@@ -208,33 +217,34 @@ REFLEX_EXPORT namespace reflex::cli
 
       if(comma != npos)
       {
-        if(view[1] == '-')
-        {
-          return {view.substr(0, comma), view.substr(comma + 1)};
-        }
-        else
-        {
-          return {view.substr(0, comma), view.substr(comma + 1)};
-        }
+        return {view.substr(0, comma), view.substr(comma + 1)};
       }
-      else
+      if(view.starts_with("--"))
       {
-        // No comma
-        if(view[1] == '-')
-        {
-          return {"", view};
-        }
-        else
-        {
-          return {view, ""};
-        }
+        return {"", view};
       }
+      return {view, ""};
     }
   };
 
   struct command
   {
     reflex::constant_string help = "";
+  };
+
+  /** @brief a check a parsed value has to pass
+   *
+   * Attached to an option or argument member, the named callable runs after
+   * the value parsed and before the command stores it. A type may carry one
+   * too, which reaches every member of that type.
+   *
+   * @code
+   * [[= cli::option{"-p,--port", "Port."}, = cli::validate{^^port_ok}]] int port;
+   * @endcode
+   */
+  struct validate
+  {
+    std::meta::info validator{};
   };
 
   namespace detail
@@ -814,9 +824,30 @@ REFLEX_EXPORT namespace reflex::cli
           }
           else if(AT == ^^option)
           {
+            const auto opt = option_info{mem};
+            // A switch is how an option is spelled on the command line. An
+            // empty one names nothing, and one without the dash that routes a
+            // token to option lookup can never be typed — both leave a dead
+            // option, so they are refused rather than carried.
+            if(opt.switches.s->empty() and opt.switches.l->empty())
+            {
+              const_assert(
+                  false,
+                  "an option needs a switch to be typed, spell it: \"-x\", \"--ex\" or \"-x,--ex\"",
+                  source_location_of(mem));
+            }
+            for(std::string_view sw : {*opt.switches.s, *opt.switches.l})
+            {
+              if(not sw.empty() and not sw.starts_with('-'))
+              {
+                std::string message{"the switch '"};
+                message += sw;
+                message += "' can never be typed, a switch starts with '-'";
+                const_assert(false, message, source_location_of(mem));
+              }
+            }
             // A switch may only be claimed once: two options spelling the same
             // switch would make the second one unreachable.
-            const auto       opt = option_info{mem};
             std::string_view dup{};
             for(auto other : options)
             {
@@ -1119,6 +1150,91 @@ REFLEX_EXPORT namespace reflex::cli
     std::println("{} {}", program, version);
   }
 
+  /** @brief the validator @p mem declares, or @c meta::null
+   *
+   * An explicit `[[= validate{...}]]` on the member names it. Without one the
+   * member's type may carry its own, which reaches every member of that type —
+   * a completer riding on its own value is the same trick.
+   */
+  consteval std::meta::info validator_of(std::meta::info mem)
+  {
+    if(meta::has_annotation(mem, ^^validate))
+    {
+      return meta::annotation_value_of_with<validate>(mem).validator;
+    }
+    const auto type = remove_cvref(type_of(mem));
+    if(is_class_type(type) and meta::has_annotation(type, ^^validate))
+    {
+      return meta::annotation_value_of_with<validate>(type).validator;
+    }
+    return meta::null;
+  }
+
+  /** @brief run the validator @p Validator against a parsed value
+   *
+   * A validator is called with the parsed value, or with the command before
+   * it, or as a member of the command — the forms a completer takes, in the
+   * same order. It answers either a bool, or something like `std::expected`
+   * whose `error()` becomes the message the user sees; an empty message is
+   * replaced so a failure always reads as one.
+   */
+  template <std::meta::info Validator> struct value_validator
+  {
+    template <typename T, typename Cli>
+    static std::expected<void, std::string> check(T const& value, Cli&& cli)
+    {
+      auto wrap = []<typename R>(R const& result) -> std::expected<void, std::string> {
+        if constexpr(requires {
+                       result.has_value();
+                       result.error();
+                     })
+        {
+          if(result.has_value())
+          {
+            return {};
+          }
+          std::string message{result.error()};
+          if(message.empty())
+          {
+            message = "failed validation";
+          }
+          return std::unexpected(std::move(message));
+        }
+        else if constexpr(requires { static_cast<bool>(result); })
+        {
+          if(static_cast<bool>(result))
+          {
+            return {};
+          }
+          return std::unexpected(std::string{"failed validation"});
+        }
+        else
+        {
+          static_assert(
+              false, "a validator must return bool, or something with has_value() and error() like "
+                     "std::expected");
+        }
+      };
+
+      if constexpr(requires { [:Validator:](value); })
+      {
+        return wrap([:Validator:](value));
+      }
+      else if constexpr(requires { [:Validator:](cli, value); })
+      {
+        return wrap([:Validator:](cli, value));
+      }
+      else if constexpr(requires { cli.[:Validator:](value); })
+      {
+        return wrap(cli.[:Validator:](value));
+      }
+      else
+      {
+        static_assert(false, "a validator must be callable with (value) or (cli, value)");
+      }
+    }
+  };
+
   enum class parsing_state
   {
     completed,
@@ -1315,6 +1431,9 @@ REFLEX_EXPORT namespace reflex::cli
       std::string_view view;
       std::string_view value_view;
       std::errc        parse_error = {};
+      // The message a validator answered with, empty when the failure came
+      // from parsing alone. A string, not a view: a validator may build it.
+      std::string validation_error{};
 
       bool is_option() const
       {
@@ -1325,9 +1444,10 @@ REFLEX_EXPORT namespace reflex::cli
 
     void init_current(std::string_view v)
     {
-      current.view        = v;
-      current.value_view  = {};
-      current.parse_error = {};
+      current.view             = v;
+      current.value_view       = {};
+      current.parse_error      = {};
+      current.validation_error = {};
     }
 
     std::string_view command{};
@@ -1490,9 +1610,19 @@ REFLEX_EXPORT namespace reflex::cli
             }
             else
             {
-              constexpr auto type = o.type();
-              using T             = [:type:];
-              T& target           = cli.[:o.member:];
+              constexpr auto type      = o.type();
+              using T                  = [:type:];
+              T&             target    = cli.[:o.member:];
+              constexpr auto validator = validator_of(o.member);
+              // A flag or counter is set by presence, never parsed from a
+              // value, so a validator on one could never run — refused rather
+              // than silently ignored.
+              if constexpr(validator != meta::null and (type == ^^bool or o.is_counter()))
+              {
+                const_assert(
+                    false, "a flag or counter carries no value to validate, drop the validator",
+                    o.source_location());
+              }
               if constexpr(type == ^^bool)
               {
                 target = true;
@@ -1547,6 +1677,17 @@ REFLEX_EXPORT namespace reflex::cli
                       state_handler(trackers);
                       return 1;
                     }
+                    if constexpr(validator != meta::null)
+                    {
+                      if(auto checked = value_validator<validator>::check(parsed.value(), cli);
+                         not checked)
+                      {
+                        trackers.current.validation_error = std::move(checked).error();
+                        trackers.state                    = parsing_state::invalid_option_value;
+                        state_handler(trackers);
+                        return 1;
+                      }
+                    }
                     target.push_back(std::move(parsed).value());
                   }
                   else
@@ -1558,6 +1699,17 @@ REFLEX_EXPORT namespace reflex::cli
                       trackers.state               = parsing_state::invalid_option_value;
                       state_handler(trackers);
                       return 1;
+                    }
+                    if constexpr(validator != meta::null)
+                    {
+                      if(auto checked = value_validator<validator>::check(parsed.value(), cli);
+                         not checked)
+                      {
+                        trackers.current.validation_error = std::move(checked).error();
+                        trackers.state                    = parsing_state::invalid_option_value;
+                        state_handler(trackers);
+                        return 1;
+                      }
                     }
                     target = std::move(parsed).value();
                   }
@@ -1651,10 +1803,11 @@ REFLEX_EXPORT namespace reflex::cli
           if(ii >= current_pos_arg)
           {
             ++current_pos_arg;
-            constexpr auto arg  = argument_info{trackers.args->at(ii)};
-            constexpr auto type = arg.type();
-            using T             = [:type:];
-            T& target           = cli.[:arg.member:];
+            constexpr auto arg       = argument_info{trackers.args->at(ii)};
+            constexpr auto type      = arg.type();
+            constexpr auto validator = validator_of(arg.member);
+            using T                  = [:type:];
+            T& target                = cli.[:arg.member:];
             trackers.args_track.template mark_used<arg>();
 
             if constexpr(seq_c<T>)
@@ -1679,6 +1832,17 @@ REFLEX_EXPORT namespace reflex::cli
                   state_handler(trackers);
                   return 1;
                 }
+                if constexpr(validator != meta::null)
+                {
+                  if(auto checked = value_validator<validator>::check(parsed.value(), cli);
+                     not checked)
+                  {
+                    trackers.current.validation_error = std::move(checked).error();
+                    trackers.state                    = parsing_state::invalid_argument_value;
+                    state_handler(trackers);
+                    return 1;
+                  }
+                }
                 target.push_back(std::move(parsed).value());
                 ++trackers.index;
               } while(++it != end);
@@ -1694,6 +1858,17 @@ REFLEX_EXPORT namespace reflex::cli
                 trackers.state               = parsing_state::invalid_argument_value;
                 state_handler(trackers);
                 return 1;
+              }
+              if constexpr(validator != meta::null)
+              {
+                if(auto checked = value_validator<validator>::check(parsed.value(), cli);
+                   not checked)
+                {
+                  trackers.current.validation_error = std::move(checked).error();
+                  trackers.state                    = parsing_state::invalid_argument_value;
+                  state_handler(trackers);
+                  return 1;
+                }
               }
               target = std::move(parsed).value();
             }

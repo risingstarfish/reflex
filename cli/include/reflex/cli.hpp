@@ -60,17 +60,37 @@ REFLEX_EXPORT namespace reflex::cli
           }
           else if(state == parsing_state::invalid_option_value)
           {
-            std::println(
-                std::cerr, "invalid value for option {}: {} ({})", view,
-                trackers.current.value_view,
-                std::generic_category().message(int(trackers.current.parse_error)));
+            // A validator answered with its own message; a parse failure only
+            // has the errc to name itself with.
+            if(not trackers.current.validation_error.empty())
+            {
+              std::println(
+                  std::cerr, "invalid value for option {}: {} ({})", view,
+                  trackers.current.value_view, trackers.current.validation_error);
+            }
+            else
+            {
+              std::println(
+                  std::cerr, "invalid value for option {}: {} ({})", view,
+                  trackers.current.value_view,
+                  std::generic_category().message(int(trackers.current.parse_error)));
+            }
             std::println(std::cerr);
           }
           else if(state == parsing_state::invalid_argument_value)
           {
-            std::println(
-                std::cerr, "invalid argument value: {} ({})", view,
-                std::generic_category().message(int(trackers.current.parse_error)));
+            if(not trackers.current.validation_error.empty())
+            {
+              std::println(
+                  std::cerr, "invalid argument value: {} ({})", view,
+                  trackers.current.validation_error);
+            }
+            else
+            {
+              std::println(
+                  std::cerr, "invalid argument value: {} ({})", view,
+                  std::generic_category().message(int(trackers.current.parse_error)));
+            }
             std::println(std::cerr);
           }
           else if(state == detail::parsing_state::missing_command)

@@ -314,6 +314,54 @@ struct [[= cli::command{"Manage branches."}]] branch_cmd
 
 ---
 
+## Validation
+
+Attach a validator to an argument or an option with `cli::validate`.  It runs
+after the value parsed, on the parsed value, before the command is invoked.
+
+```cpp
+std::expected<void, std::string_view> port_ok(int port)
+{
+  if(port < 1024 or port > 65535)
+    return std::unexpected("port must be between 1024 and 65535");
+  return {};
+}
+
+struct [[= cli::command{"Serve requests."}]] serve
+{
+  [[= cli::option{"-p,--port", "Port to listen on."}, = cli::validate{^^port_ok}]]
+  int port = 8080;
+  …
+};
+```
+
+```
+$ serve --port 80
+invalid value for option --port: 80 (port must be between 1024 and 65535)
+```
+
+A plain `bool` is accepted as shorthand, and `false` reports
+`(failed validation)`.  A validator may also take the command before the
+value — `(cli, value)` — or be a member of the command.  A repeated argument
+validates each element as it is parsed.
+
+A strong type can carry the validator itself, and every member of that type is
+then validated without naming it again:
+
+```cpp
+struct port;                                                     // declared first,
+std::expected<void, std::string_view> port_ok(port const&);      // so the annotation can name it
+
+struct [[= cli::validate{^^port_ok}]] port { int value; };
+
+[[= cli::argument{"Listen port."}]] port listen;   // validated as a port
+```
+
+A flag or a counter has no parsed value, so a validator on one is refused at
+compile time.
+
+---
+
 ## Shell completion
 
 ### Installation
