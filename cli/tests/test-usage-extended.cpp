@@ -96,26 +96,20 @@ struct[[= cli::command{"Dotfiles installer for Mac, Linux, Windows, and WSL"}]] 
   //===============================================================================================================
   // Names come from the members: dotfiles_log_dir -> DOTFILES_LOG_DIR. The
   // first env slot overrides the name; empty derives it.
-  [[= cli::env{"", "Path to store log files. (default: ~/.config/dotfiles/logs)"}]] cli::env_var<
-      std::filesystem::path>
-      dotfiles_log_dir = {"~/.config/dotfiles/logs"};
-  [[= cli::env{"", "Path to store temporary cache. (default: ~/.cache/dotfiles)"}]] cli::env_var<
-      std::filesystem::path>
-      dotfiles_cache_dir = {"~/.cache/dotfiles"};
   [[= cli::env{
-      "", "Set to 0 or false to disable log file writing. (default: 1)"}]] cli::env_var<bool>
-      dotfiles_log = {true};
+      "", "Path to store log files. (default: ~/.config/dotfiles/logs)"}]] std::filesystem::path
+      dotfiles_log_dir = "~/.config/dotfiles/logs";
   [[= cli::env{
-      "", "Set to 1 or true to install with uncommitted local changes. (default: 0)"}]] cli::
-      env_var<bool>
-          dotfiles_local_mods = {false};
+      "", "Path to store temporary cache. (default: ~/.cache/dotfiles)"}]] std::filesystem::path
+      dotfiles_cache_dir = "~/.cache/dotfiles";
   [[= cli::env{
-      "", "Set to 1 or true to restart shell at script finish. (default: 0)"}]] cli::env_var<bool>
-      dotfiles_autorestart = {false};
-  [[= cli::env{
-      "",
-      "Maximum number of backups to keep. Set to 0 to keep all. (default: 10)"}]] cli::env_var<int>
-      dotfiles_max_backups = {10};
+      "", "Set to 0 or false to disable log file writing. (default: 1)"}]] bool dotfiles_log = true;
+  [[= cli::env{"", "Set to 1 or true to install with uncommitted local changes. (default: 0)"}]] //
+      bool dotfiles_local_mods = false;
+  [[= cli::env{"", "Set to 1 or true to restart shell at script finish. (default: 0)"}]] bool
+      dotfiles_autorestart = false;
+  [[= cli::env{"", "Maximum number of backups to keep. Set to 0 to keep all. (default: 10)"}]] int
+      dotfiles_max_backups = 10;
 
   int operator()() const
   {

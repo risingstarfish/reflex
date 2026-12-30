@@ -49,7 +49,7 @@ struct[[= cli::command{"Print a message."}]] say
 {
   [[= cli::argument{"What to print."}]] std::string _cli_template;
 
-  [[= cli::env{"", "Where to print it."}]] cli::env_var<int> _cli_target = {0};
+  [[= cli::env{"", "Where to print it."}]] int _cli_target = 0;
 
   int operator()() const
   {

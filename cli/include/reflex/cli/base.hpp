@@ -100,6 +100,7 @@
 #include <reflex/enum.hpp>
 #include <reflex/heapless/vector.hpp>
 
+#include <cstdlib>
 #include <expected>
 #include <iostream>
 #endif
@@ -232,11 +233,6 @@ REFLEX_EXPORT namespace reflex::cli
     {
       return default_text(reflex::constant_string{number_text(value)});
     }
-  };
-
-  template <typename T> struct env_var
-  {
-    T value;
   };
 
   struct option
@@ -995,6 +991,16 @@ REFLEX_EXPORT namespace reflex::cli
             refuse_duplicate_name(env_vars, mem, "environment variables", [](auto m) {
               return env_info{m}.display_name();
             });
+
+            if(meta::has_annotation(mem, ^^option))
+            {
+              const env_info door{mem};
+              const_assert(
+                  (*door.help()).empty() and door.annotation.shown_default == nullptr,
+                  "an option's environment door is listed from the option, give it no help or "
+                  "default of its own",
+                  source_location_of(mem));
+            }
             env_vars.push_back(mem);
           }
         }
@@ -1238,6 +1244,11 @@ REFLEX_EXPORT namespace reflex::cli
         {
           help_text += " (default: " + std::string{stated} + ")";
         }
+        if constexpr(meta::has_annotation(opt.member, ^^env))
+        {
+          constexpr std::string_view env_name = env_info{opt.member}.display_name();
+          help_text += " [env: " + std::string{env_name} + "]";
+        }
         std::println(
             "  {:{}} {}", switches_str, help_id_size, wrapped(help_text, help_width, help_break));
       }
@@ -1250,8 +1261,11 @@ REFLEX_EXPORT namespace reflex::cli
       std::println("ENVIRONMENT VARIABLES");
       template for(constexpr auto e : envs)
       {
-        auto           env_help = std::string{*e.help()};
-        constexpr auto stated   = e.default_text();
+        constexpr bool dual = meta::has_annotation(e.member, ^^option);
+        constexpr auto sentence =
+            dual ? std::string_view{*option_info{e.member}.help()} : std::string_view{*e.help()};
+        constexpr auto stated   = dual ? option_info{e.member}.default_text() : e.default_text();
+        auto           env_help = std::string{sentence};
         if(not stated.empty())
         {
           env_help += " (default: " + std::string{stated} + ")";
@@ -1364,6 +1378,7 @@ REFLEX_EXPORT namespace reflex::cli
     completed,
     completion_check,
     invalid_argument_value,
+    invalid_env_value,
     invalid_option_value,
     missing_option,
     missing_option_value,
@@ -1630,6 +1645,69 @@ REFLEX_EXPORT namespace reflex::cli
         },
         reflex::to_tuple(cli));
   };
+
+  // command line, environment, initializer
+  template <typename Cli, typename Trackers, typename Handler>
+  int apply_environment(Cli& cli, Trackers& trackers, Handler& state_handler)
+  {
+    template for(constexpr auto e : *trackers.envs)
+    {
+      bool passed_on_cli = false;
+      template for(constexpr auto o : *trackers.opts)
+      {
+        if constexpr(o.member == e.member)
+        {
+          passed_on_cli = trackers.opts_track.template is_used<o>();
+        }
+      }
+      if(passed_on_cli)
+      {
+        continue;
+      }
+
+      const std::string name{e.display_name()};
+      const char*       raw = std::getenv(name.c_str());
+      if(raw == nullptr or *raw == '\0')
+      {
+        continue;
+      }
+
+      constexpr auto type = e.type();
+      using V             = [:type:];
+      if constexpr(seq_c<V>)
+      {
+        const_assert(
+            false, "an environment variable carries a single value, not a container",
+            e.source_location());
+      }
+      else
+      {
+        constexpr auto validator = validator_of(e.member);
+        trackers.init_current(name);
+        trackers.current.value_view = std::string_view{raw};
+        auto parsed                 = reflex::parse_strict<V>(trackers.current.value_view);
+        if(not parsed)
+        {
+          trackers.current.parse_error = parsed.error();
+          trackers.state               = parsing_state::invalid_env_value;
+          state_handler(trackers);
+          return 1;
+        }
+        if constexpr(validator != meta::null)
+        {
+          if(auto checked = value_validator<validator>::check(parsed.value(), cli); not checked)
+          {
+            trackers.current.validation_error = std::move(checked).error();
+            trackers.state                    = parsing_state::invalid_env_value;
+            state_handler(trackers);
+            return 1;
+          }
+        }
+        cli.[:e.member:] = std::move(parsed).value();
+      }
+    }
+    return 0;
+  }
 
   template <
       bool        show_help                  = true,
@@ -1912,6 +1990,11 @@ REFLEX_EXPORT namespace reflex::cli
           if(trackers.current.view == cmd.display_name())
           {
             trackers.cmds_track.template mark_used<cmd>();
+            // tokens are all parsed
+            if(int rc = apply_environment(cli, trackers, state_handler); rc != 0)
+            {
+              return rc;
+            }
             if constexpr(requires { cli.template operator()<cmd.member>(); })
             {
               // groups may want initialization call
@@ -2073,6 +2156,11 @@ REFLEX_EXPORT namespace reflex::cli
         state_handler(trackers);
         return 1;
       }
+    }
+
+    if(int rc = apply_environment(cli, trackers, state_handler); rc != 0)
+    {
+      return rc;
     }
 
     if constexpr(requires { invoker(cli); })

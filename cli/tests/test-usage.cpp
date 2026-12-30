@@ -81,13 +81,13 @@ auto usage_of_tuned(const char** argv, int argc)
 struct[[= cli::command{"Environment variables that state their defaults."}]] grounded
 {
   [[= cli::env{"", "Where the cache lives."}.default_text("~/.cache/grounded")]] //
-      cli::env_var<std::string> cache_dir = {"~/.cache/grounded"};
+      std::string cache_dir = "~/.cache/grounded";
 
   [[= cli::env{"GROUND_LEVEL", "How deep to dig."}.default_text(3)]] //
-      cli::env_var<int> level = {3};
+      int level = 3;
 
   [[= cli::env{"GROUND_DRY", "Whether to skip the wash."}]] //
-      cli::env_var<bool> dry = {false};
+      bool dry = false;
 
   int operator()() const
   {

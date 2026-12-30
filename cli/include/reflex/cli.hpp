@@ -77,6 +77,23 @@ REFLEX_EXPORT namespace reflex::cli
             }
             std::println(std::cerr);
           }
+          else if(state == parsing_state::invalid_env_value)
+          {
+            if(not trackers.current.validation_error.empty())
+            {
+              std::println(
+                  std::cerr, "invalid value for environment variable {}: {} ({})", view,
+                  trackers.current.value_view, trackers.current.validation_error);
+            }
+            else
+            {
+              std::println(
+                  std::cerr, "invalid value for environment variable {}: {} ({})", view,
+                  trackers.current.value_view,
+                  std::generic_category().message(int(trackers.current.parse_error)));
+            }
+            std::println(std::cerr);
+          }
           else if(state == parsing_state::invalid_argument_value)
           {
             if(not trackers.current.validation_error.empty())
