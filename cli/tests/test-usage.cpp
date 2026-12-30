@@ -78,6 +78,30 @@ auto usage_of_tuned(const char** argv, int argc)
   return std::pair{rc, out};
 }
 
+struct[[= cli::command{"Environment variables that state their defaults."}]] grounded
+{
+  [[= cli::env{"", "Where the cache lives."}.default_text("~/.cache/grounded")]] //
+      cli::env_var<std::string> cache_dir = {"~/.cache/grounded"};
+
+  [[= cli::env{"GROUND_LEVEL", "How deep to dig."}.default_text(3)]] //
+      cli::env_var<int> level = {3};
+
+  [[= cli::env{"GROUND_DRY", "Whether to skip the wash."}]] //
+      cli::env_var<bool> dry = {false};
+
+  int operator()() const
+  {
+    return 0;
+  }
+};
+
+auto usage_of_grounded(const char** argv, int argc)
+{
+  int  rc  = -1;
+  auto out = capture_out_err([&] { rc = cli::run(grounded{}, argc, argv); }).first;
+  return std::pair{rc, out};
+}
+
 template <cli::configuration config> auto usage_of_width(const char** argv, int argc)
 {
   int  rc = -1;
@@ -220,4 +244,17 @@ TEST_CASE("reflex::cli: an option that states its default prints it in words")
   CHECK(has_row(out, "-o, --offset", "Score offset. (default: -2)"));
   // An option that states none prints no default, initializer or not.
   CHECK(has_row(out, "-w, --workers", "Worker count."));
+}
+
+TEST_CASE("reflex::cli: an environment variable that states its default prints it too")
+{
+  const char* argv[]   = {"grounded", "--help"};
+  const auto [rc, out] = usage_of_grounded(argv, 2);
+  CHECK_EQ(rc, 0);
+
+  // The same words an option states, a variable states: a sentence, an
+  // enumerator, a number — and a variable that states none says nothing.
+  CHECK(has_row(out, "CACHE_DIR", "Where the cache lives. (default: ~/.cache/grounded)"));
+  CHECK(has_row(out, "GROUND_LEVEL", "How deep to dig. (default: 3)"));
+  CHECK(has_row(out, "GROUND_DRY", "Whether to skip the wash."));
 }

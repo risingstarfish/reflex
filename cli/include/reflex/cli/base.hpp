@@ -170,10 +170,68 @@ REFLEX_EXPORT namespace reflex::cli
     reflex::constant_string title = "";
   };
 
+  /** @brief the decimal spelling of @p value, assembled rather than formatted:
+   *  std::format is not a constant expression under libstdc++.
+   */
+  consteval std::string number_text(std::integral auto value)
+  {
+    using V = std::remove_cvref_t<decltype(value)>;
+    using U = std::make_unsigned_t<V>;
+
+    std::string out;
+    const bool  negative  = std::signed_integral<V> and value < 0;
+    auto        magnitude = static_cast<U>(value);
+    if(negative)
+    {
+      magnitude = U{0} - magnitude;
+    }
+    do
+    {
+      out.insert(out.begin(), static_cast<char>('0' + static_cast<int>(magnitude % 10)));
+      magnitude /= 10;
+    } while(magnitude != 0);
+    if(negative)
+    {
+      out.insert(out.begin(), '-');
+    }
+    return out;
+  }
+
   struct env
   {
     reflex::constant_string variable = "";
     reflex::constant_string help     = "";
+
+    const std::string_view* shown_default =
+        nullptr; // default in the words help prints when the variable states one
+
+    consteval env& default_text(reflex::constant_string text)
+    {
+      shown_default = &text.get();
+      return *this;
+    }
+
+    consteval env& default_text(const char* text)
+    {
+      return default_text(reflex::constant_string{std::string_view{text}});
+    }
+
+    template <enum_c E> consteval env& default_text(E value)
+    {
+      return default_text(reflex::constant_string{enum_value_name(value)});
+    }
+
+    consteval env& default_text(bool value)
+    {
+      return default_text(reflex::constant_string{std::string_view{value ? "true" : "false"}});
+    }
+
+    template <std::integral T>
+      requires(not std::same_as<std::remove_cvref_t<T>, bool>)
+    consteval env& default_text(T value)
+    {
+      return default_text(reflex::constant_string{number_text(value)});
+    }
   };
 
   template <typename T> struct env_var
@@ -237,30 +295,6 @@ REFLEX_EXPORT namespace reflex::cli
     consteval option& default_text(T value)
     {
       return default_text(reflex::constant_string{number_text(value)});
-    }
-
-    static consteval std::string number_text(std::integral auto value)
-    {
-      using V = std::remove_cvref_t<decltype(value)>;
-      using U = std::make_unsigned_t<V>;
-
-      std::string out;
-      const bool  negative  = std::signed_integral<V> and value < 0;
-      auto        magnitude = static_cast<U>(value);
-      if(negative)
-      {
-        magnitude = U{0} - magnitude;
-      }
-      do
-      {
-        out.insert(out.begin(), static_cast<char>('0' + static_cast<int>(magnitude % 10)));
-        magnitude /= 10;
-      } while(magnitude != 0);
-      if(negative)
-      {
-        out.insert(out.begin(), '-');
-      }
-      return out;
     }
 
     /** @brief the switches spelling split into short and long form
@@ -549,6 +583,11 @@ REFLEX_EXPORT namespace reflex::cli
       const auto name = without_keyword_prefix(identifier_of(member));
       refuse_empty_keyword_name(name, source_location());
       return constant_string{caseconv::to_upper_snake_case(name)};
+    }
+
+    consteval std::string_view default_text() const
+    {
+      return annotation.shown_default ? *annotation.shown_default : std::string_view{};
     }
   };
 
@@ -1211,9 +1250,15 @@ REFLEX_EXPORT namespace reflex::cli
       std::println("ENVIRONMENT VARIABLES");
       template for(constexpr auto e : envs)
       {
+        auto           env_help = std::string{*e.help()};
+        constexpr auto stated   = e.default_text();
+        if(not stated.empty())
+        {
+          env_help += " (default: " + std::string{stated} + ")";
+        }
         std::println(
             "  {:{}} {}", e.display_name(), help_id_size,
-            wrapped(*e.help(), help_width, help_break)); // FIXME caseconv::
+            wrapped(env_help, help_width, help_break)); // FIXME caseconv::
       }
     }
 
