@@ -187,6 +187,7 @@ REFLEX_EXPORT namespace reflex::cli
 
     bool is_flag    = false;
     bool is_counter = false;
+    char separator  = '\0'; // splits one value into elements, containers only
 
     consteval option& flag()
     {
@@ -198,6 +199,12 @@ REFLEX_EXPORT namespace reflex::cli
     {
       is_flag    = true;
       is_counter = true;
+      return *this;
+    }
+
+    consteval option& separated_by(char sep)
+    {
+      separator = sep;
       return *this;
     }
 
@@ -396,6 +403,11 @@ REFLEX_EXPORT namespace reflex::cli
     consteval bool is_flag() const
     {
       return annotation.is_flag;
+    }
+
+    consteval char separator() const
+    {
+      return annotation.separator;
     }
   };
 
@@ -1623,6 +1635,14 @@ REFLEX_EXPORT namespace reflex::cli
                     false, "a flag or counter carries no value to validate, drop the validator",
                     o.source_location());
               }
+              // The same reasoning leaves a separator on one of those with
+              // nothing to split: refused, not ignored.
+              if constexpr(o.separator() != '\0' and (type == ^^bool or o.is_counter()))
+              {
+                const_assert(
+                    false, "a flag or counter parses no value to split, drop the separator",
+                    o.source_location());
+              }
               if constexpr(type == ^^bool)
               {
                 target = true;
@@ -1668,30 +1688,52 @@ REFLEX_EXPORT namespace reflex::cli
 
                   if constexpr(seq_c<T>)
                   {
-                    auto parsed =
-                        reflex::parse_strict<typename T::value_type>(trackers.current.value_view);
-                    if(not parsed)
+                    // separator splits token into elements
+                    constexpr char   sep  = o.separator();
+                    std::string_view rest = trackers.current.value_view;
+                    while(not rest.empty())
                     {
-                      trackers.current.parse_error = parsed.error();
-                      trackers.state               = parsing_state::invalid_option_value;
-                      state_handler(trackers);
-                      return 1;
-                    }
-                    if constexpr(validator != meta::null)
-                    {
-                      if(auto checked = value_validator<validator>::check(parsed.value(), cli);
-                         not checked)
+                      constexpr auto npos = std::string_view::npos;
+
+                      const auto at    = sep == '\0' ? npos : rest.find(sep);
+                      const auto piece = at == npos ? rest : rest.substr(0, at);
+                      rest             = at == npos ? std::string_view{} : rest.substr(at + 1);
+                      if(piece.empty())
                       {
-                        trackers.current.validation_error = std::move(checked).error();
-                        trackers.state                    = parsing_state::invalid_option_value;
+                        continue;
+                      }
+                      auto parsed = reflex::parse_strict<typename T::value_type>(piece);
+                      if(not parsed)
+                      {
+                        trackers.current.parse_error = parsed.error();
+                        trackers.state               = parsing_state::invalid_option_value;
                         state_handler(trackers);
                         return 1;
                       }
+                      if constexpr(validator != meta::null)
+                      {
+                        if(auto checked = value_validator<validator>::check(parsed.value(), cli);
+                           not checked)
+                        {
+                          trackers.current.validation_error = std::move(checked).error();
+                          trackers.state                    = parsing_state::invalid_option_value;
+                          state_handler(trackers);
+                          return 1;
+                        }
+                      }
+                      target.push_back(std::move(parsed).value());
                     }
-                    target.push_back(std::move(parsed).value());
                   }
                   else
                   {
+                    if constexpr(o.separator() != '\0')
+                    {
+                      const_assert(
+                          false,
+                          "'.separated_by()' needs a container member, spell the member "
+                          "std::vector<T>",
+                          o.source_location());
+                    }
                     auto parsed = reflex::parse_strict<T>(trackers.current.value_view);
                     if(not parsed)
                     {
