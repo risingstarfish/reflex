@@ -97,6 +97,7 @@
 #ifndef REFLEX_MODULE
 #include <reflex/constant.hpp>
 #include <reflex/core.hpp>
+#include <reflex/enum.hpp>
 #include <reflex/heapless/vector.hpp>
 
 #include <expected>
@@ -184,6 +185,8 @@ REFLEX_EXPORT namespace reflex::cli
   {
     reflex::constant_string switches = "";
     reflex::constant_string help     = "";
+    const std::string_view* shown_default =
+        nullptr; // default in the words help prints when the option states one
 
     bool is_flag    = false;
     bool is_counter = false;
@@ -206,6 +209,58 @@ REFLEX_EXPORT namespace reflex::cli
     {
       separator = sep;
       return *this;
+    }
+
+    consteval option& default_text(reflex::constant_string text)
+    {
+      shown_default = &text.get();
+      return *this;
+    }
+
+    consteval option& default_text(const char* text)
+    {
+      return default_text(reflex::constant_string{std::string_view{text}});
+    }
+
+    template <enum_c E> consteval option& default_text(E value)
+    {
+      return default_text(reflex::constant_string{enum_value_name(value)});
+    }
+
+    consteval option& default_text(bool value)
+    {
+      return default_text(reflex::constant_string{std::string_view{value ? "true" : "false"}});
+    }
+
+    template <std::integral T>
+      requires(not std::same_as<std::remove_cvref_t<T>, bool>)
+    consteval option& default_text(T value)
+    {
+      return default_text(reflex::constant_string{number_text(value)});
+    }
+
+    static consteval std::string number_text(std::integral auto value)
+    {
+      using V = std::remove_cvref_t<decltype(value)>;
+      using U = std::make_unsigned_t<V>;
+
+      std::string out;
+      const bool  negative  = std::signed_integral<V> and value < 0;
+      auto        magnitude = static_cast<U>(value);
+      if(negative)
+      {
+        magnitude = U{0} - magnitude;
+      }
+      do
+      {
+        out.insert(out.begin(), static_cast<char>('0' + static_cast<int>(magnitude % 10)));
+        magnitude /= 10;
+      } while(magnitude != 0);
+      if(negative)
+      {
+        out.insert(out.begin(), '-');
+      }
+      return out;
     }
 
     /** @brief the switches spelling split into short and long form
@@ -403,6 +458,11 @@ REFLEX_EXPORT namespace reflex::cli
     consteval bool is_flag() const
     {
       return annotation.is_flag;
+    }
+
+    consteval std::string_view default_text() const
+    {
+      return annotation.shown_default ? *annotation.shown_default : std::string_view{};
     }
 
     consteval char separator() const
@@ -1132,8 +1192,15 @@ REFLEX_EXPORT namespace reflex::cli
           }
           return std::format("{}, {}", *s, *l);
         }();
+
+        auto           help_text = std::string{*opt.help()};
+        constexpr auto stated    = opt.default_text();
+        if(not stated.empty())
+        {
+          help_text += " (default: " + std::string{stated} + ")";
+        }
         std::println(
-            "  {:{}} {}", switches_str, help_id_size, wrapped(*opt.help(), help_width, help_break));
+            "  {:{}} {}", switches_str, help_id_size, wrapped(help_text, help_width, help_break));
       }
 
       std::println();

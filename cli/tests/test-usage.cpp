@@ -40,6 +40,44 @@ struct[[= cli::command{"Help too long for a single row."}]] longhand
   }
 };
 
+enum class[[= derive(Parse)]] fuel
+{
+  petrol,
+  diesel
+};
+
+struct[[= cli::command{"Options that state their defaults in words."}]] tuned
+{
+  [[= cli::option{"-j,--threads", "Hashing threads."}.default_text("hardware concurrency")]] //
+      int threads = 0;
+
+  [[= cli::option{"-i,--interactive", "Ask before deleting."}.flag().default_text(
+      "when a terminal")]] bool interactive = false;
+
+  [[= cli::option{"-f,--fuel", "Fuel to burn."}.default_text(fuel{})]] //
+      fuel burn{};
+
+  [[= cli::option{"-d,--depth", "Recursion depth."}.default_text(10)]] //
+      int depth = 10;
+
+  [[= cli::option{"-o,--offset", "Score offset."}.default_text(-2)]] //
+      int offset = -2;
+
+  [[= cli::option{"-w,--workers", "Worker count."}]] int workers = 2;
+
+  int operator()() const
+  {
+    return 0;
+  }
+};
+
+auto usage_of_tuned(const char** argv, int argc)
+{
+  int  rc  = -1;
+  auto out = capture_out_err([&] { rc = cli::run(tuned{}, argc, argv); }).first;
+  return std::pair{rc, out};
+}
+
 template <cli::configuration config> auto usage_of_width(const char** argv, int argc)
 {
   int  rc = -1;
@@ -138,8 +176,9 @@ TEST_CASE("reflex::cli: the configured width folds help into what the name colum
   // A continuation lands under the help above it, not a space further in.
   const auto col = help_col(out, "  --log-level <level>");
   CHECK_NE(col, std::string::npos);
-  CHECK_NE(out.find("\n" + std::string(col, ' ') + "options are: trace, debug, info,"),
-           std::string::npos);
+  CHECK_NE(
+      out.find("\n" + std::string(col, ' ') + "options are: trace, debug, info,"),
+      std::string::npos);
   CHECK_LE(widest_line(out), 60);
 }
 
@@ -160,8 +199,25 @@ TEST_CASE("reflex::cli: a width of zero leaves help unfolded")
   CHECK_EQ(rc, 0);
 
   CHECK(has_row(
-      out,
-      "--log-level <level>",
+      out, "--log-level <level>",
       "Set log verbosity <level>. Valid options are: trace, debug, info, notice, warn, or error."));
   CHECK_GT(widest_line(out), cli::default_max_width);
+}
+
+TEST_CASE("reflex::cli: an option that states its default prints it in words")
+{
+  const char* argv[]   = {"tuned", "--help"};
+  const auto [rc, out] = usage_of_tuned(argv, 2);
+  CHECK_EQ(rc, 0);
+
+  // A zero standing for the machine's concurrency could not name itself.
+  CHECK(has_row(out, "-j, --threads", "Hashing threads. (default: hardware concurrency)"));
+  // A flag carries no value, yet its default is still worth saying.
+  CHECK(has_row(out, "-i, --interactive", "Ask before deleting. (default: when a terminal)"));
+  // A value states itself: an enumerator by name, a number in decimal.
+  CHECK(has_row(out, "-f, --fuel", "Fuel to burn. (default: petrol)"));
+  CHECK(has_row(out, "-d, --depth", "Recursion depth. (default: 10)"));
+  CHECK(has_row(out, "-o, --offset", "Score offset. (default: -2)"));
+  // An option that states none prints no default, initializer or not.
+  CHECK(has_row(out, "-w, --workers", "Worker count."));
 }
