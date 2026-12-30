@@ -110,6 +110,11 @@ REFLEX_EXPORT namespace reflex::cli
             }
             std::println(std::cerr);
           }
+          else if(state == parsing_state::command_check)
+          {
+            std::println(std::cerr, "invalid options: {}", trackers.current.validation_error);
+            std::println(std::cerr);
+          }
           else if(state == detail::parsing_state::missing_command)
           {
             std::println(std::cerr, "no command to execute");

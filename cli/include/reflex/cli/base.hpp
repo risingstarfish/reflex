@@ -324,7 +324,7 @@ REFLEX_EXPORT namespace reflex::cli
     reflex::constant_string help = "";
   };
 
-  /** @brief a check a parsed value has to pass
+  /** @brief a check a parsed value, or the finished command, has to pass
    *
    * Attached to an option or argument member, the named callable runs after
    * the value parsed and before the command stores it. A type may carry one
@@ -332,6 +332,7 @@ REFLEX_EXPORT namespace reflex::cli
    *
    * @code
    * [[= cli::option{"-p,--port", "Port."}, = cli::validate{^^port_ok}]] int port;
+   * struct[[= cli::command{"..."}, = cli::validate{^^sizes_ok}]] cmd { ... };
    * @endcode
    */
   struct validate
@@ -1308,6 +1309,57 @@ REFLEX_EXPORT namespace reflex::cli
     return meta::null;
   }
 
+  consteval std::meta::info command_validator_of(std::meta::info cls)
+  {
+    constexpr auto ctx = meta::access_context::current();
+    if(meta::has_annotation(cls, ^^validate))
+    {
+      return meta::annotation_value_of_with<validate>(cls).validator;
+    }
+    for(const auto base : bases_of(cls, ctx))
+    {
+      if(auto v = command_validator_of(type_of(base)); v != meta::null)
+      {
+        return v;
+      }
+    }
+    return meta::null;
+  }
+
+  constexpr auto wrap_check_result =
+      []<typename R>(R const& result) -> std::expected<void, std::string> {
+    if constexpr(requires {
+                   result.has_value();
+                   result.error();
+                 })
+    {
+      if(result.has_value())
+      {
+        return {};
+      }
+      std::string message{result.error()};
+      if(message.empty())
+      {
+        message = "failed validation";
+      }
+      return std::unexpected(std::move(message));
+    }
+    else if constexpr(requires { static_cast<bool>(result); })
+    {
+      if(static_cast<bool>(result))
+      {
+        return {};
+      }
+      return std::unexpected(std::string{"failed validation"});
+    }
+    else
+    {
+      static_assert(
+          false, "a check must return bool, or something with has_value() and error() like "
+                 "std::expected");
+    }
+  };
+
   /** @brief run the validator @p Validator against a parsed value
    *
    * A validator is called with the parsed value, or with the command before
@@ -1321,50 +1373,17 @@ REFLEX_EXPORT namespace reflex::cli
     template <typename T, typename Cli>
     static std::expected<void, std::string> check(T const& value, Cli&& cli)
     {
-      auto wrap = []<typename R>(R const& result) -> std::expected<void, std::string> {
-        if constexpr(requires {
-                       result.has_value();
-                       result.error();
-                     })
-        {
-          if(result.has_value())
-          {
-            return {};
-          }
-          std::string message{result.error()};
-          if(message.empty())
-          {
-            message = "failed validation";
-          }
-          return std::unexpected(std::move(message));
-        }
-        else if constexpr(requires { static_cast<bool>(result); })
-        {
-          if(static_cast<bool>(result))
-          {
-            return {};
-          }
-          return std::unexpected(std::string{"failed validation"});
-        }
-        else
-        {
-          static_assert(
-              false, "a validator must return bool, or something with has_value() and error() like "
-                     "std::expected");
-        }
-      };
-
       if constexpr(requires { [:Validator:](value); })
       {
-        return wrap([:Validator:](value));
+        return wrap_check_result([:Validator:](value));
       }
       else if constexpr(requires { [:Validator:](cli, value); })
       {
-        return wrap([:Validator:](cli, value));
+        return wrap_check_result([:Validator:](cli, value));
       }
       else if constexpr(requires { cli.[:Validator:](value); })
       {
-        return wrap(cli.[:Validator:](value));
+        return wrap_check_result(cli.[:Validator:](value));
       }
       else
       {
@@ -1373,10 +1392,37 @@ REFLEX_EXPORT namespace reflex::cli
     }
   };
 
+  /** @brief run the whole-command check @p Validator against the finished command
+   *
+   * Called with the command, or as a member of the command — the validator
+   * forms minus the value, which is no longer one member's. Every member
+   * holds the value parsing left it, environment values applied, so the
+   * check reads options in any order and flags alike.
+   */
+  template <std::meta::info Validator> struct command_validator
+  {
+    template <typename Cli> static std::expected<void, std::string> check(Cli&& cli)
+    {
+      if constexpr(requires { [:Validator:](cli); })
+      {
+        return wrap_check_result([:Validator:](cli));
+      }
+      else if constexpr(requires { cli.[:Validator:](); })
+      {
+        return wrap_check_result(cli.[:Validator:]());
+      }
+      else
+      {
+        static_assert(false, "a command check must be callable with the command, or be a member");
+      }
+    }
+  };
+
   enum class parsing_state
   {
     completed,
     completion_check,
+    command_check,
     invalid_argument_value,
     invalid_env_value,
     invalid_option_value,
@@ -2161,6 +2207,19 @@ REFLEX_EXPORT namespace reflex::cli
     if(int rc = apply_environment(cli, trackers, state_handler); rc != 0)
     {
       return rc;
+    }
+
+    if constexpr(constexpr auto validator = command_validator_of(cli_type); validator != meta::null)
+    {
+      if(auto checked = command_validator<validator>::check(cli); not checked)
+      {
+        trackers.current.validation_error = std::move(checked).error();
+        trackers.state                    = parsing_state::command_check;
+        if(state_handler(trackers) != 0)
+        {
+          return 1;
+        }
+      }
     }
 
     if constexpr(requires { invoker(cli); })

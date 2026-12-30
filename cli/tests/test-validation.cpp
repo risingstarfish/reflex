@@ -187,6 +187,129 @@ auto run_guarded(std::initializer_list<std::string_view> args)
   const auto captured = testutils::capture_out_err([&] { rc = cli::run(cmd, args); });
   return std::pair{rc, captured.second};
 }
+
+// A validate on a command type is the whole-command check: it runs once,
+// after every option, argument, and environment value is stored and before
+// the command is invoked, so it sees final values in any order and reads
+// flags alike.
+int paired_runs = 0;
+
+struct paired;
+std::expected<void, std::string_view> paired_ok(const paired& cmd);
+
+struct[[= cli::command{"A whole-command check."}, = cli::validate{^^paired_ok}]] paired
+{
+  [[= cli::option{"-u,--under", "Must not exceed --top."}]] //
+  int under = 0;
+
+  [[= cli::option{"-t,--top", "The limit --under is held to."}]] //
+  int top = 100;
+
+  [[= cli::option{"-p,--port", "Port."}, = cli::validate{^^port_ok}]] //
+  int port = 8080;
+
+  [[= cli::option{"-s,--skip", "Skip unless --ceiling answers."}.flag()]] //
+  bool skip = false;
+
+  [[= cli::env{"PAIRED_CEILING"}]] int ceiling = 0;
+
+  int operator()() const
+  {
+    ++paired_runs;
+    return 0;
+  }
+};
+
+std::expected<void, std::string_view> paired_ok(const paired& cmd)
+{
+  if(cmd.under > cmd.top)
+  {
+    return std::unexpected("under must not exceed top");
+  }
+  if(cmd.skip and cmd.ceiling == 0)
+  {
+    return std::unexpected("skip needs a ceiling");
+  }
+  return {};
+}
+
+// counts the invocations the check allowed, from zero
+auto run_paired(std::initializer_list<std::string_view> args)
+{
+  paired_runs  = 0;
+  paired     cmd{};
+  int        rc = -1;
+  const auto captured = testutils::capture_out_err([&] { rc = cli::run(cmd, args); });
+  return std::tuple{rc, captured.second, paired_runs};
+}
+
+// A base carries the check its command runs.
+struct top_base;
+std::expected<void, std::string_view> top_base_ok(const top_base& cmd);
+
+struct[[= cli::validate{^^top_base_ok}]] top_base
+{
+  [[= cli::option{"-t,--top", "The limit."}]] int top = 100;
+};
+
+std::expected<void, std::string_view> top_base_ok(const top_base& cmd)
+{
+  if(cmd.top <= 0)
+  {
+    return std::unexpected("top must be positive");
+  }
+  return {};
+}
+
+struct[[= cli::command{"Inherits its check from a base."}]] inherited : top_base
+{
+  int operator()() const
+  {
+    return 0;
+  }
+};
+
+// The same answer shapes as a member validator: bool, and an empty message.
+struct summed;
+bool sums_small(const summed& cmd);
+
+struct[[= cli::command{"Sums under a bool check."}, = cli::validate{^^sums_small}]] summed
+{
+  [[= cli::option{"-a,--a", "First addend."}]] int a = 0;
+  [[= cli::option{"-b,--b", "Second addend."}]] int b = 0;
+
+  int operator()() const
+  {
+    return 0;
+  }
+};
+
+bool sums_small(const summed& cmd)
+{
+  return cmd.a + cmd.b <= 10;
+}
+
+struct hushed;
+std::expected<void, std::string_view> hush_ok(const hushed& cmd);
+
+struct[[= cli::command{"Fails without a word."}, = cli::validate{^^hush_ok}]] hushed
+{
+  [[= cli::option{"-x,--x", "Any value."}]] int x = 0;
+
+  int operator()() const
+  {
+    return 0;
+  }
+};
+
+std::expected<void, std::string_view> hush_ok(const hushed& cmd)
+{
+  if(cmd.x != 0)
+  {
+    return std::unexpected("");
+  }
+  return {};
+}
 } // namespace
 
 TEST_CASE("reflex::cli: an option validator gates the value it is given")
@@ -431,5 +554,122 @@ TEST_CASE("reflex::cli: a function command validates its parameters")
     CHECK(
         captured.second.find("invalid argument value: 11 (size must be 10 or less)")
         != std::string::npos);
+  }
+}
+
+TEST_CASE("reflex::cli: a validate on the command checks the finished command")
+{
+  SUBCASE("a passing check lets the command run")
+  {
+    const auto [rc, err, runs] = run_paired({"paired"sv, "-t"sv, "50"sv, "-u"sv, "40"sv});
+    CHECK(rc == 0);
+    CHECK(err.empty());
+    CHECK(runs == 1);
+  }
+  SUBCASE("the check sees final values in either order")
+  {
+    // A per-value validator would need the second-written option to catch
+    // this; the command check reads both after all tokens have landed.
+    const auto [rc1, err1, runs1] = run_paired({"paired"sv, "-t"sv, "50"sv, "-u"sv, "60"sv});
+    CHECK(rc1 != 0);
+    CHECK(err1.find("invalid options: under must not exceed top") != std::string::npos);
+    CHECK(runs1 == 0); // the refused command never ran
+
+    const auto [rc2, err2, runs2] = run_paired({"paired"sv, "-u"sv, "60"sv, "-t"sv, "50"sv});
+    CHECK(rc2 != 0);
+    CHECK(err2.find("invalid options: under must not exceed top") != std::string::npos);
+    CHECK(runs2 == 0);
+  }
+  SUBCASE("the refusal names the command, not one option's token")
+  {
+    const auto [rc, err, runs] = run_paired({"paired"sv, "-u"sv, "60"sv, "-t"sv, "50"sv});
+    CHECK(rc != 0);
+    CHECK(err.find("invalid options:") != std::string::npos);
+    CHECK(err.find("invalid value for option") == std::string::npos);
+  }
+  SUBCASE("the check reads flags")
+  {
+    testutils::unset_env("PAIRED_CEILING");
+    const auto [rc, err, runs] = run_paired({"paired"sv, "--skip"sv});
+    CHECK(rc != 0);
+    CHECK(err.find("invalid options: skip needs a ceiling") != std::string::npos);
+    CHECK(runs == 0);
+  }
+  SUBCASE("the check sees environment values, applied before it runs")
+  {
+    testutils::set_env("PAIRED_CEILING", "10", 1);
+    const auto [rc, err, runs] = run_paired({"paired"sv, "--skip"sv});
+    testutils::unset_env("PAIRED_CEILING");
+    CHECK(rc == 0);
+    CHECK(err.empty());
+    CHECK(runs == 1);
+  }
+  SUBCASE("defaults are values the check can read")
+  {
+    // Unlike a member validator, which never sees a default, the check runs
+    // on the command even when no option was typed — here it passes on them.
+    const auto [rc, err, runs] = run_paired({"paired"sv});
+    CHECK(rc == 0);
+    CHECK(err.empty());
+    CHECK(runs == 1);
+  }
+  SUBCASE("a member validator still refuses its token first")
+  {
+    // Both tiers would refuse this line; the per-value report names --port.
+    const auto [rc, err, runs] =
+        run_paired({"paired"sv, "-t"sv, "50"sv, "-u"sv, "60"sv, "--port"sv, "80"sv});
+    CHECK(rc != 0);
+    CHECK(err.find("invalid value for option --port: 80") != std::string::npos);
+    CHECK(err.find("invalid options:") == std::string::npos);
+    CHECK(runs == 0);
+  }
+}
+
+TEST_CASE("reflex::cli: a base can carry the check its command runs")
+{
+  SUBCASE("the inherited check refuses")
+  {
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err(
+        [&] { rc = cli::run(inherited{}, {"inherited"sv, "--top"sv, "0"sv}); });
+    CHECK(rc != 0);
+    CHECK(captured.second.find("invalid options: top must be positive") != std::string::npos);
+  }
+  SUBCASE("and passes its own option through")
+  {
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err(
+        [&] { rc = cli::run(inherited{}, {"inherited"sv, "--top"sv, "5"sv}); });
+    CHECK(rc == 0);
+    CHECK(captured.second.empty());
+  }
+}
+
+TEST_CASE("reflex::cli: a command check answers like a validator does")
+{
+  SUBCASE("a bool check passes on true")
+  {
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err(
+        [&] { rc = cli::run(summed{}, {"summed"sv, "-a"sv, "2"sv, "-b"sv, "3"sv}); });
+    CHECK(rc == 0);
+    CHECK(captured.second.empty());
+  }
+  SUBCASE("a bool check reports the fallback on false")
+  {
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err(
+        [&] { rc = cli::run(summed{}, {"summed"sv, "-a"sv, "9"sv, "-b"sv, "9"sv}); });
+    CHECK(rc != 0);
+    CHECK(captured.second.find("invalid options: failed validation") != std::string::npos);
+  }
+  SUBCASE("an empty message is replaced so a failure never reads bare")
+  {
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err(
+        [&] { rc = cli::run(hushed{}, {"hushed"sv, "-x"sv, "1"sv}); });
+    CHECK(rc != 0);
+    CHECK(captured.second.find("invalid options: failed validation") != std::string::npos);
+    CHECK(captured.second.find("Success") == std::string::npos);
   }
 }

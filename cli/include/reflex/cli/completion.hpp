@@ -312,6 +312,11 @@ REFLEX_EXPORT namespace reflex::cli::detail
             }
             return 0;
           }
+          else if(state == cli::detail::parsing_state::command_check)
+          {
+            // a rule about the finished command tells completion nothing about
+            // the half-typed line: answer as though the check had passed
+          }
           else
           {
             std::unreachable();
