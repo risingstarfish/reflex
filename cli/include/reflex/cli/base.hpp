@@ -319,6 +319,19 @@ REFLEX_EXPORT namespace reflex::cli
     }
   };
 
+  struct alias // TODO: impl
+  {
+    reflex::constant_string switches = "";
+    reflex::constant_string help     = "";
+    reflex::constant_string value    = ""; // value assigned if switch is detected
+
+    consteval alias() = default;
+    template <typename T>
+    consteval alias(reflex::constant_string sw, reflex::constant_string h, T t)
+        : switches{sq}, help{h}, value{text_of{t}}
+    {}
+  };
+
   struct command
   {
     reflex::constant_string help = "";
@@ -337,7 +350,7 @@ REFLEX_EXPORT namespace reflex::cli
    */
   struct validate
   {
-    std::meta::info validator{};
+    std::meta::info validator = {};
   };
 
   namespace detail
