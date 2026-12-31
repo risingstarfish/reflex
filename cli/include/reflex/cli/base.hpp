@@ -100,9 +100,12 @@
 #include <reflex/enum.hpp>
 #include <reflex/heapless/vector.hpp>
 
+#include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <iostream>
+#include <limits>
 #endif
 
 REFLEX_EXPORT namespace reflex::cli
@@ -198,6 +201,239 @@ REFLEX_EXPORT namespace reflex::cli
     return out;
   }
 
+  /** @brief sign of @p A * 2^@p a2 * 5^@p a5 - @p B * 2^@p b2 * 5^@p b5, exact.
+   *
+   * The powers are gathered to one side so the comparison is a plain integer
+   * one. The caller keeps the exponents inside the band where the gathered
+   * products stay below 2^128.
+   */
+  constexpr int cmp_scaled(std::uint64_t A, int a2, int a5, std::uint64_t B, int b2, int b5)
+  {
+    using u128 = unsigned __int128;
+    int  d2    = a2 - b2;
+    int  d5    = a5 - b5;
+    u128 left  = A;
+    u128 right = B;
+    for(int i = 0; i < d5; ++i)
+    {
+      left *= 5;
+    }
+    for(int i = 0; i < -d5; ++i)
+    {
+      right *= 5;
+    }
+    if(d2 >= 0)
+    {
+      left <<= d2;
+    }
+    else
+    {
+      right <<= -d2;
+    }
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+
+  /** @brief round @p mant * 2^@p a * 5^@p b to the nearest integer, half away
+   *  from zero, exact within the same 2^128 band as cmp_scaled.
+   */
+  constexpr std::uint64_t round_scaled(std::uint64_t mant, int a, int b)
+  {
+    using u128 = unsigned __int128;
+    u128 num   = mant;
+    u128 den   = 1;
+    for(int i = 0; i < b; ++i)
+    {
+      num *= 5;
+    }
+    for(int i = 0; i < -b; ++i)
+    {
+      den *= 5;
+    }
+    if(a >= 0)
+    {
+      num <<= a;
+    }
+    else
+    {
+      den <<= -a;
+    }
+    u128 q = num / den;
+    u128 r = num % den;
+    if(r * 2 >= den)
+    {
+      ++q;
+    }
+    return static_cast<std::uint64_t>(q);
+  }
+
+  constexpr std::string digits_text(std::uint64_t v, int radix)
+  {
+    static constexpr char hex[] = "0123456789abcdef";
+    if(v == 0)
+    {
+      return "0";
+    }
+    std::string s;
+    while(v != 0)
+    {
+      s.insert(s.begin(), hex[static_cast<int>(v % radix)]);
+      v /= static_cast<std::uint64_t>(radix);
+    }
+    return s;
+  }
+
+  /** @brief the shortest decimal spelling of @p value that reads back as the
+   *  identical float, assembled digit by digit (std::format and std::to_chars
+   *  are not constant expressions for floating point under libstdc++).
+   *
+   * A value that lands on a whole number keeps a ".0" so a float never reads
+   * as an integer. This assumes binary IEEE-754 float/double; magnitudes past
+   * what the __int128 exact path can hold (~1e-16..1e22) fall back to an exact
+   * hexadecimal float, which round-trips for every finite value.
+   */
+  template <std::floating_point F> consteval std::string number_text(F value)
+  {
+    static_assert(
+        std::numeric_limits<F>::is_iec559
+            and std::numeric_limits<F>::radix
+            == 2
+            and (sizeof(F) == 4 or sizeof(F) == 8),
+        "number_text needs a binary32 or binary64 float");
+
+    if(value != value)
+    {
+      return "nan";
+    }
+    bool neg = value < F(0);
+    F    av  = neg ? -value : value;
+    if(av == F(0))
+    {
+      return neg ? std::string{"-0.0"} : std::string{"0.0"};
+    }
+    if(not(av <= std::numeric_limits<F>::max()))
+    {
+      return neg ? std::string{"-inf"} : std::string{"inf"};
+    }
+
+    using Bits = std::conditional_t<sizeof(F) == 4, std::uint32_t, std::uint64_t>;
+    Bits bits  = std::bit_cast<Bits>(av);
+    int  MB    = (sizeof(F) == 4) ? 23 : 52;
+    int  EB    = (sizeof(F) == 4) ? 8 : 11;
+    int  bias  = (1 << (EB - 1)) - 1;
+    Bits frac  = bits & ((Bits{1} << MB) - 1);
+    int  raw_e = static_cast<int>((bits >> MB) & ((Bits{1} << EB) - 1));
+
+    std::uint64_t mant; // significand with its leading bit
+    int           e2;   // value == mant * 2^e2, exactly
+    if(raw_e == 0)
+    {
+      mant = frac;
+      e2   = 1 - bias - MB;
+    }
+    else
+    {
+      mant = static_cast<std::uint64_t>(frac) | (std::uint64_t{1} << MB);
+      e2   = raw_e - bias - MB;
+    }
+
+    // floor(log10 av): scale a copy by tens to a rough decade, then nudge it
+    // exact. The band is chosen so cmp/round stay below 2^128; outside it the
+    // exact path would overflow, so fall back to hex before touching those.
+    auto hex_text = [&] {
+      std::string out = neg ? "-0x" : "0x";
+      out += digits_text(mant, 16);
+      out += 'p';
+      out += e2 < 0 ? "-" : "";
+      out += digits_text(static_cast<std::uint64_t>(e2 < 0 ? -e2 : e2), 10);
+      return out;
+    };
+
+    int    E = 0;
+    double d = static_cast<double>(av);
+    while(d >= 10.0)
+    {
+      d *= 0.1;
+      ++E;
+    }
+    while(d < 1.0)
+    {
+      d *= 10.0;
+      --E;
+    }
+    if(E < -15 or E > 21)
+    {
+      return hex_text();
+    }
+    while(cmp_scaled(mant, e2, 0, 1, E + 1, E + 1) >= 0) // av >= 10^(E+1)
+    {
+      ++E;
+    }
+    while(cmp_scaled(mant, e2, 0, 1, E, E) < 0) // av <  10^E
+    {
+      --E;
+    }
+    if(E < -16 or E > 22)
+    {
+      return hex_text();
+    }
+
+    // The shortest digits are the fewest that fall inside av's rounding
+    // interval — the open range between its two neighbours, with the ties at
+    // each end resolving to the even significand.
+    bool          even        = (mant & 1) == 0;
+    int           max_d       = (sizeof(F) == 4) ? 9 : 17;
+    std::uint64_t best_digits = 0;
+    int           best_k      = 0;
+    for(int n = 1; n <= max_d; ++n)
+    {
+      int           s  = n - 1 - E;
+      std::uint64_t dn = round_scaled(mant, e2 + s, s);
+      int           k  = E - n + 1; // the value is dn * 10^k
+      int           lo = cmp_scaled(dn, k, k, 2 * mant - 1, e2 - 1, 0);
+      int           hi = cmp_scaled(dn, k, k, 2 * mant + 1, e2 - 1, 0);
+      if((lo > 0 or (lo == 0 and even)) and (hi < 0 or (hi == 0 and even)))
+      {
+        best_digits = dn;
+        best_k      = k;
+        break;
+      }
+    }
+
+    // A value just under a decade rounds up to 10^n, leaving a trailing zero
+    // that only marks the decade; drop it and widen the scale to match.
+    std::string ds = digits_text(best_digits, 10);
+    while(ds.size() > 1 and ds.back() == '0')
+    {
+      ds.pop_back();
+      ++best_k;
+    }
+
+    std::string out;
+    if(neg)
+    {
+      out += '-';
+    }
+    if(best_k >= 0)
+    {
+      out += ds;
+      out.append(static_cast<std::size_t>(best_k), '0');
+      out += ".0";
+    }
+    else if(int dot = static_cast<int>(ds.size()) + best_k; dot <= 0)
+    {
+      out += "0.";
+      out.append(static_cast<std::size_t>(-dot), '0');
+      out += ds;
+    }
+    else
+    {
+      out += ds.substr(0, static_cast<std::size_t>(dot));
+      out += '.';
+      out += ds.substr(static_cast<std::size_t>(dot));
+    }
+    return out;
+  }
+
   struct env
   {
     reflex::constant_string variable = "";
@@ -230,6 +466,11 @@ REFLEX_EXPORT namespace reflex::cli
     template <std::integral T>
       requires(not std::same_as<std::remove_cvref_t<T>, bool>)
     consteval env& default_text(T value)
+    {
+      return default_text(reflex::constant_string{number_text(value)});
+    }
+
+    template <std::floating_point F> consteval env& default_text(F value)
     {
       return default_text(reflex::constant_string{number_text(value)});
     }
@@ -314,6 +555,11 @@ REFLEX_EXPORT namespace reflex::cli
     template <std::integral T>
       requires(not std::same_as<std::remove_cvref_t<T>, bool>)
     consteval option& default_text(T value)
+    {
+      return default_text(reflex::constant_string{number_text(value)});
+    }
+
+    template <std::floating_point F> consteval option& default_text(F value)
     {
       return default_text(reflex::constant_string{number_text(value)});
     }

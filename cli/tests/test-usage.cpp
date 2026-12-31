@@ -63,6 +63,12 @@ struct[[= cli::command{"Options that state their defaults in words."}]] tuned
   [[= cli::option{"-o,--offset", "Score offset."}.default_text(-2)]] //
       int offset = -2;
 
+  [[= cli::option{"-t,--tolerance", "Match tolerance."}.default_text(0.1)]] //
+      double tolerance = 0.1;
+
+  [[= cli::option{"-s,--scale", "Scale factor."}.default_text(2.0)]] //
+      double scale = 2.0;
+
   [[= cli::option{"-w,--workers", "Worker count."}]] int workers = 2;
 
   int operator()() const
@@ -242,6 +248,10 @@ TEST_CASE("reflex::cli: an option that states its default prints it in words")
   CHECK(has_row(out, "-f, --fuel", "Fuel to burn. (default: petrol)"));
   CHECK(has_row(out, "-d, --depth", "Recursion depth. (default: 10)"));
   CHECK(has_row(out, "-o, --offset", "Score offset. (default: -2)"));
+  // A float states its shortest digits; a whole-number float keeps a ".0" so it
+  // does not read as an integer.
+  CHECK(has_row(out, "-t, --tolerance", "Match tolerance. (default: 0.1)"));
+  CHECK(has_row(out, "-s, --scale", "Scale factor. (default: 2.0)"));
   // An option that states none prints no default, initializer or not.
   CHECK(has_row(out, "-w, --workers", "Worker count."));
 }
