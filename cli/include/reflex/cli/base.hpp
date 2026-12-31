@@ -235,6 +235,31 @@ REFLEX_EXPORT namespace reflex::cli
     }
   };
 
+  /** @brief the switches spelling split into short and long form
+   *
+   * A comma puts the short form first and the long second; a side left
+   * empty matches nothing, which is how an option spelled with one switch
+   * works. Without a comma the leading `--` says the long form — the check
+   * reads the front rather than a fixed index, so an empty or single
+   * character spelling answers empty instead of reading past the end.
+   */
+  constexpr std::tuple<std::string_view, std::string_view> split_switches(std::string_view switches)
+  {
+    static constexpr auto npos  = std::string_view::npos;
+    std::string_view      view  = switches;
+    auto                  comma = view.find(',');
+
+    if(comma != npos)
+    {
+      return {view.substr(0, comma), view.substr(comma + 1)};
+    }
+    if(view.starts_with("--"))
+    {
+      return {"", view};
+    }
+    return {view, ""};
+  }
+
   struct option
   {
     reflex::constant_string switches = "";
@@ -292,43 +317,20 @@ REFLEX_EXPORT namespace reflex::cli
     {
       return default_text(reflex::constant_string{number_text(value)});
     }
-
-    /** @brief the switches spelling split into short and long form
-     *
-     * A comma puts the short form first and the long second; a side left
-     * empty matches nothing, which is how an option spelled with one switch
-     * works. Without a comma the leading `--` says the long form — the check
-     * reads the front rather than a fixed index, so an empty or single
-     * character spelling answers empty instead of reading past the end.
-     */
-    constexpr std::tuple<std::string_view, std::string_view> split_switches() const
-    {
-      static constexpr auto npos  = std::string_view::npos;
-      std::string_view      view  = switches;
-      auto                  comma = view.find(',');
-
-      if(comma != npos)
-      {
-        return {view.substr(0, comma), view.substr(comma + 1)};
-      }
-      if(view.starts_with("--"))
-      {
-        return {"", view};
-      }
-      return {view, ""};
-    }
   };
 
+  template <typename T>
+    requires(std::is_default_constructible_v<T> && std::is_move_constructible_v<T>)
   struct alias // TODO: impl
   {
     reflex::constant_string switches = "";
     reflex::constant_string help     = "";
-    reflex::constant_string value    = ""; // value assigned if switch is detected
+    T                       value    = {}; // value assigned if switch is detected
 
     consteval alias() = default;
-    template <typename T>
+
     consteval alias(reflex::constant_string sw, reflex::constant_string h, T t)
-        : switches{sq}, help{h}, value{text_of{t}}
+        : switches{sw}, help{h}, value{std::move(t)}
     {}
   };
 
@@ -491,7 +493,8 @@ REFLEX_EXPORT namespace reflex::cli
     } switches;
 
     consteval option_info(std::meta::info mem)
-        : base_info{mem}, switches{std::make_from_tuple<_switches>(annotation.split_switches())}
+        : base_info{mem},
+          switches{std::make_from_tuple<_switches>(split_switches(annotation.switches))}
     {}
 
     consteval bool is_counter() const
