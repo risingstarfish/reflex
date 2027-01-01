@@ -178,25 +178,64 @@ TEST_CASE("reflex::cli: an alias switch stores its authored value and consumes n
   }
 }
 
-TEST_CASE("reflex::cli: the last of an alias and the option to appear wins")
+// Run logdemo, returning the exit code and what went to stderr.
+auto run_logdemo(std::initializer_list<std::string_view> args)
 {
-  SUBCASE("an alias after the option overrides it")
+  logdemo     cmd{};
+  int         rc = -1;
+  const auto  captured = testutils::capture_out_err([&] { rc = cli::run(cmd, args); });
+  return std::tuple{rc, captured.second, cmd};
+}
+
+TEST_CASE("reflex::cli: an option and its aliases, or two aliases, are mutually exclusive")
+{
+  SUBCASE("the option and an alias together are refused")
   {
-    logdemo cmd{};
-    CHECK(cli::run(cmd, {"logdemo"sv, "--log-level"sv, "trace"sv, "-v"sv}) == 0);
-    CHECK(cmd.log_level == level::debug);
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "--log-level"sv, "trace"sv, "-v"sv});
+    CHECK(rc != 0);
+    CHECK(contains(err, "cannot use --log-level and -v together"));
+    CHECK(contains(err, "mutually exclusive"));
   }
-  SUBCASE("the option after an alias overrides it")
+  SUBCASE("an alias and the option together are refused, either order")
   {
-    logdemo cmd{};
-    CHECK(cli::run(cmd, {"logdemo"sv, "-v"sv, "--log-level"sv, "trace"sv}) == 0);
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "-v"sv, "--log-level"sv, "trace"sv});
+    CHECK(rc != 0);
+    CHECK(contains(err, "cannot use -v and --log-level together"));
+  }
+  SUBCASE("two different aliases are refused")
+  {
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "-v"sv, "-q"sv});
+    CHECK(rc != 0);
+    CHECK(contains(err, "cannot use -v and -q together"));
+    CHECK(contains(err, "mutually exclusive"));
+  }
+  SUBCASE("an alias and the other alias's long spelling are refused")
+  {
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "-v"sv, "--quiet"sv});
+    CHECK(rc != 0);
+  }
+  SUBCASE("an alias for a different option is not a conflict")
+  {
+    // -v is the log_level alias; -f is the scale alias — distinct members, fine.
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "-v"sv, "-f"sv});
+    CHECK(rc == 0);
+    CHECK(cmd.log_level == level::debug);
+    CHECK(cmd.scale == 4.0);
+  }
+  SUBCASE("repeating the identical switch keeps the usual last-wins")
+  {
+    // The mutual exclusion is between distinct spellings; the same option twice
+    // is an ordinary repeat and the later value wins.
+    const auto [rc, err, cmd]
+        = run_logdemo({"logdemo"sv, "--log-level"sv, "debug"sv, "--log-level"sv, "trace"sv});
+    CHECK(rc == 0);
     CHECK(cmd.log_level == level::trace);
   }
-  SUBCASE("two aliases in turn — the last typed wins")
+  SUBCASE("repeating the identical alias is not a conflict")
   {
-    logdemo cmd{};
-    CHECK(cli::run(cmd, {"logdemo"sv, "-v"sv, "-q"sv}) == 0);
-    CHECK(cmd.log_level == level::err);
+    const auto [rc, err, cmd] = run_logdemo({"logdemo"sv, "-v"sv, "-v"sv});
+    CHECK(rc == 0);
+    CHECK(cmd.log_level == level::debug);
   }
 }
 

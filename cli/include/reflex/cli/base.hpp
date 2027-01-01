@@ -1887,30 +1887,51 @@ REFLEX_EXPORT namespace reflex::cli
     missing_command,
     unknown_option,
     unexpected_argument,
+    mutually_exclusive,
   };
 
   template <constant items> struct item_tracker
   {
-    static constexpr auto N = items->size();
-    std::array<bool, N>   _used{};
+    static constexpr auto           N = items->size();
+    std::array<bool, N>             _used{};
+    std::array<std::string_view, N> _spell{}; // the switch text that first used each item
 
     using value_type = typename decltype(items)::type::value_type;
 
-    constexpr void mark_used(std::size_t idx)
+    constexpr void mark_used(std::size_t idx, std::string_view spelling = {})
     {
-      _used[idx] = true;
+      _used[idx]  = true;
+      _spell[idx] = spelling;
     }
 
-    template <value_type value> constexpr void mark_used()
+    template <value_type value> constexpr void mark_used(std::string_view spelling = {})
     {
       template for(constexpr auto ii : std::views::iota(0uz, N))
       {
         if constexpr(value == items->at(ii))
         {
-          _used[ii] = true;
+          _used[ii]  = true;
+          _spell[ii] = spelling;
           return;
         }
       }
+    }
+
+    constexpr std::string_view spelling(std::size_t idx) const
+    {
+      return _spell[idx];
+    }
+
+    template <value_type value> constexpr std::string_view spelling() const
+    {
+      template for(constexpr auto ii : std::views::iota(0uz, N))
+      {
+        if constexpr(value == items->at(ii))
+        {
+          return _spell[ii];
+        }
+      }
+      std::unreachable();
     }
 
     constexpr bool is_used(std::size_t idx) const
@@ -2075,6 +2096,9 @@ REFLEX_EXPORT namespace reflex::cli
       // The message a validator answered with, empty when the failure came
       // from parsing alone. A string, not a view: a validator may build it.
       std::string validation_error{};
+      // The switch that first claimed the member, named alongside view when an
+      // option and its aliases, or two aliases, are typed together.
+      std::string_view first_switch{};
 
       bool is_option() const
       {
@@ -2089,6 +2113,7 @@ REFLEX_EXPORT namespace reflex::cli
       current.value_view       = {};
       current.parse_error      = {};
       current.validation_error = {};
+      current.first_switch     = {};
     }
 
     std::string_view command{};
@@ -2254,6 +2279,17 @@ REFLEX_EXPORT namespace reflex::cli
         {
           auto [short_switch, long_switch] = o.switches;
 
+          // A member with aliases is a single-choice selector: its option and
+          // every alias are mutually exclusive spellings of one value.
+          bool o_has_alias = false;
+          template for(constexpr auto a : *trackers.aliases)
+          {
+            if constexpr(a.member == o.member)
+            {
+              o_has_alias = true;
+            }
+          }
+
           if((trackers.current.view == *short_switch)
              or (trackers.current.view == *long_switch)
              or
@@ -2265,6 +2301,16 @@ REFLEX_EXPORT namespace reflex::cli
                     return c == short_switch->at(1);
                   }))))
           {
+            if(o_has_alias
+               and trackers.opts_track.template is_used<o>()
+               and trackers.current.view
+               != trackers.opts_track.template spelling<o>())
+            {
+              trackers.current.first_switch = trackers.opts_track.template spelling<o>();
+              trackers.state                = parsing_state::mutually_exclusive;
+              state_handler(trackers);
+              return 1;
+            }
             if constexpr(plays_role(o, "--help", ^^help_option))
             {
               if(show_help)
@@ -2449,7 +2495,7 @@ REFLEX_EXPORT namespace reflex::cli
                   }
                 }
               }
-              trackers.opts_track.template mark_used<o>();
+              trackers.opts_track.template mark_used<o>(trackers.current.view);
             }
 
             found = true;
@@ -2464,9 +2510,18 @@ REFLEX_EXPORT namespace reflex::cli
               if((not as.empty() and trackers.current.view == as)
                  or (not al.empty() and trackers.current.view == al))
               {
+                if(trackers.opts_track.template is_used<o>()
+                   and trackers.current.view
+                   != trackers.opts_track.template spelling<o>())
+                {
+                  trackers.current.first_switch = trackers.opts_track.template spelling<o>();
+                  trackers.state                = parsing_state::mutually_exclusive;
+                  state_handler(trackers);
+                  return 1;
+                }
                 constexpr auto value = alias_value_of<a.annotation>();
                 cli.[:o.member:]     = value;
-                trackers.opts_track.template mark_used<o>();
+                trackers.opts_track.template mark_used<o>(trackers.current.view);
                 found = true;
                 break;
               }

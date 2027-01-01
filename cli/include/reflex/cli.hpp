@@ -115,6 +115,13 @@ REFLEX_EXPORT namespace reflex::cli
             std::println(std::cerr, "invalid options: {}", trackers.current.validation_error);
             std::println(std::cerr);
           }
+          else if(state == parsing_state::mutually_exclusive)
+          {
+            std::println(
+                std::cerr, "cannot use {} and {} together: an option and its aliases are mutually exclusive",
+                trackers.current.first_switch, view);
+            std::println(std::cerr);
+          }
           else if(state == detail::parsing_state::missing_command)
           {
             std::println(std::cerr, "no command to execute");

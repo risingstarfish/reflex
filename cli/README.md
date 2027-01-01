@@ -174,9 +174,15 @@ written beside the option it belongs to:
 
 Typing `-v` (or `--verbose`) stores `level::debug` and consumes no value token —
 it behaves like a flag that sets a chosen value rather than `true`.  The option's
-own switch still parses a value normally, and whichever of the option and its
-aliases comes last on the line wins.  An alias marks its option used, so it
+own switch still parses a value normally.  An alias marks its option used, so it
 suppresses the option's environment value the same way the option itself does.
+
+A member with aliases is a single-choice selector, so its option and its aliases
+are **mutually exclusive**: typing any two of them — `--log-level trace -v`, or
+`-v -q` — is refused at the parse rather than resolved by order.  Repeating the
+*same* switch (`--log-level 5 --log-level 7`) is an ordinary repeat and keeps the
+usual last-wins behaviour.  This is the `if (verbose && quiet) fail()` cross-check
+you would otherwise write by hand, now automatic.
 
 The value may be an enumerator, a `bool`, an integer, or a floating-point value;
 each is shown in the words `--help` uses — an enumerator by its name, and a float
