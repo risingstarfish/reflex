@@ -529,6 +529,24 @@ REFLEX_EXPORT namespace reflex::cli
     const std::string_view* shown_default =
         nullptr; // default in the words help prints when the variable states one
 
+    const std::string_view* deprecation = nullptr;
+
+    consteval env& deprecate(reflex::constant_string msg)
+    {
+      deprecation = &msg.get();
+      return *this;
+    }
+
+    consteval bool is_deprecated() const
+    {
+      return deprecation != nullptr;
+    }
+
+    consteval std::string_view deprecation_message() const
+    {
+      return deprecation ? *deprecation : std::string_view{};
+    }
+
     consteval env& default_text(reflex::constant_string text)
     {
       shown_default = &text.get();
@@ -595,14 +613,31 @@ REFLEX_EXPORT namespace reflex::cli
 
   struct option
   {
-    reflex::constant_string switches = "";
-    reflex::constant_string help     = "";
-    const std::string_view* shown_default =
-        nullptr; // default in the words help prints when the option states one
+    reflex::constant_string switches      = "";
+    reflex::constant_string help          = "";
+    const std::string_view* shown_default = nullptr;
+
+    const std::string_view* deprecation = nullptr;
 
     bool is_flag    = false;
     bool is_counter = false;
     char separator  = '\0'; // splits one value into elements, containers only
+
+    consteval option& deprecate(reflex::constant_string msg)
+    {
+      deprecation = &msg.get();
+      return *this;
+    }
+
+    consteval bool is_deprecated() const
+    {
+      return deprecation != nullptr;
+    }
+
+    consteval std::string_view deprecation_message() const
+    {
+      return deprecation ? *deprecation : std::string_view{};
+    }
 
     consteval option& flag()
     {
@@ -670,6 +705,8 @@ REFLEX_EXPORT namespace reflex::cli
     reflex::constant_string help     = "";
     T                       value    = {}; // value assigned if switch is detected
 
+    const std::string_view* deprecation = nullptr;
+
     consteval alias() = default;
 
     consteval alias(reflex::constant_string sw, reflex::constant_string h, T t)
@@ -679,6 +716,22 @@ REFLEX_EXPORT namespace reflex::cli
     consteval alias(reflex::constant_string sw, reflex::constant_string h)
         : switches{sw}, help{h}, value{true}
     {}
+
+    consteval alias& deprecate(reflex::constant_string msg)
+    {
+      deprecation = &msg.get();
+      return *this;
+    }
+
+    consteval bool is_deprecated() const
+    {
+      return deprecation != nullptr;
+    }
+
+    consteval std::string_view deprecation_message() const
+    {
+      return deprecation ? *deprecation : std::string_view{};
+    }
   };
 
   alias(reflex::constant_string, reflex::constant_string) -> alias<bool>;
@@ -686,6 +739,24 @@ REFLEX_EXPORT namespace reflex::cli
   struct command
   {
     reflex::constant_string help = "";
+
+    const std::string_view* deprecation = nullptr;
+
+    consteval command& deprecate(reflex::constant_string msg)
+    {
+      deprecation = &msg.get();
+      return *this;
+    }
+
+    consteval bool is_deprecated() const
+    {
+      return deprecation != nullptr;
+    }
+
+    consteval std::string_view deprecation_message() const
+    {
+      return deprecation ? *deprecation : std::string_view{};
+    }
   };
 
   /** @brief a check a parsed value, or the finished command, has to pass
@@ -794,7 +865,15 @@ REFLEX_EXPORT namespace reflex::cli
     }
 
     consteval base_info(std::meta::info mem) : member{mem}, annotation{__get_annotation(mem)}
-    {}
+    {
+      if constexpr(requires { annotation.deprecation; })
+      {
+        const_assert(
+            annotation.deprecation == nullptr or not(*annotation.deprecation).empty(),
+            "deprecate() needs a message telling the user what to use instead",
+            source_location_of(mem));
+      }
+    }
 
     consteval std::string_view name() const
     {
@@ -807,6 +886,14 @@ REFLEX_EXPORT namespace reflex::cli
     consteval decltype(auto) help() const
     {
       return annotation.help;
+    }
+    consteval bool is_deprecated() const
+    {
+      return annotation.is_deprecated();
+    }
+    consteval std::string_view deprecation_message() const
+    {
+      return annotation.deprecation_message();
     }
     consteval std::meta::info type() const
     {
@@ -953,6 +1040,21 @@ REFLEX_EXPORT namespace reflex::cli
     }
   };
 
+  /** @brief why @p e is deprecated, empty when it is not
+   *
+   * A member spelled both as an option and as an environment variable is one
+   * item with two spellings, so deprecating either deprecates both. Where both
+   * spellings carry advice of their own, the variable's own words answer.
+   */
+  consteval std::string_view env_deprecation_of(const env_info& e, const option_info& o)
+  {
+    if(e.is_deprecated())
+    {
+      return e.deprecation_message();
+    }
+    return o.is_deprecated() ? o.deprecation_message() : std::string_view{};
+  }
+
   struct alias_ref
   {
     std::meta::info member       = meta::null;
@@ -962,12 +1064,29 @@ REFLEX_EXPORT namespace reflex::cli
     constant_string l;
     constant_string help;
     constant_string shown_value;
+    constant_string deprecation = "";
 
     consteval std::meta::info annotation_type() const
     {
       return decay(type_of(annotation));
     }
   };
+
+  /** @brief why @p a is deprecated, empty when it is not
+   *
+   * An alias is a spelling of its option, so an option marked deprecated marks
+   * every alias under it. An alias retired on its own — one switch going away
+   * while its option and its siblings stay — answers with its own advice, which
+   * is the only reason an alias carries the mark at all.
+   */
+  consteval std::string_view alias_deprecation_of(const alias_ref& a, const option_info& o)
+  {
+    if(not a.deprecation->empty())
+    {
+      return *a.deprecation;
+    }
+    return o.deprecation_message();
+  }
 
   template <std::meta::info Ann> consteval auto alias_value_of()
   {
@@ -1280,6 +1399,7 @@ REFLEX_EXPORT namespace reflex::cli
                   .l            = constant_string{l},
                   .help         = al.help,
                   .shown_value  = constant_string{value_text(al.value)},
+                  .deprecation  = constant_string{al.deprecation_message()},
               });
         }
       }
@@ -1626,6 +1746,21 @@ REFLEX_EXPORT namespace reflex::cli
     return out;
   }
 
+  inline std::string
+      deprecation_note(std::string_view help, bool deprecated, std::string_view message)
+  {
+    if(not deprecated)
+    {
+      return std::string{help};
+    }
+    return "[deprecated] " + std::string{help} + " (" + std::string{message} + ")";
+  }
+
+  inline void deprecation_warning(std::string_view spelling, std::string_view message)
+  {
+    std::println(std::cerr, "warning: '{}' is deprecated: {}", spelling, message);
+  }
+
   template <
       std::meta::info I,
       bool            include_install_completion = true,
@@ -1746,7 +1881,9 @@ REFLEX_EXPORT namespace reflex::cli
       {
         std::println(
             "  {:{}} {}", c.display_name(), help_id_size,
-            wrapped(*c.help(), help_width, help_break));
+            wrapped(
+                deprecation_note(*c.help(), c.is_deprecated(), c.deprecation_message()), help_width,
+                help_break));
       }
       std::println();
     }
@@ -1782,8 +1919,9 @@ REFLEX_EXPORT namespace reflex::cli
           return std::format("{}, {}", *s, *l);
         }();
 
-        auto           help_text = std::string{*opt.help()};
-        constexpr auto stated    = opt.default_text();
+        auto help_text =
+            deprecation_note(*opt.help(), opt.is_deprecated(), opt.deprecation_message());
+        constexpr auto stated = opt.default_text();
         if(not stated.empty())
         {
           help_text += " (default: " + std::string{stated} + ")";
@@ -1810,12 +1948,13 @@ REFLEX_EXPORT namespace reflex::cli
                                           : al.empty() ? std::string{as}
                                                        : std::string{as} + ", " + std::string{al};
 
-            constexpr bool toggle     = opt.is_flag() and not opt.is_counter();
-            std::string    alias_help = std::string{ah}
-                                      + " (alias: "
-                                      + std::string{parent}
-                                      + (toggle ? std::string{} : " " + std::string{av})
-                                      + ")";
+            constexpr bool             toggle      = opt.is_flag() and not opt.is_counter();
+            constexpr std::string_view deprecation = alias_deprecation_of(a, opt);
+            std::string alias_help = deprecation_note(ah, not deprecation.empty(), deprecation)
+                                   + " (alias: "
+                                   + std::string{parent}
+                                   + (toggle ? std::string{} : " " + std::string{av})
+                                   + ")";
             std::println(
                 "  {:{}} {}", alias_switches, help_id_size,
                 wrapped(alias_help, help_width, help_break));
@@ -1834,8 +1973,10 @@ REFLEX_EXPORT namespace reflex::cli
         constexpr bool dual = meta::has_annotation(e.member, ^^option);
         constexpr auto sentence =
             dual ? std::string_view{*option_info{e.member}.help()} : std::string_view{*e.help()};
-        constexpr auto stated   = dual ? option_info{e.member}.default_text() : e.default_text();
-        auto           env_help = std::string{sentence};
+        constexpr auto stated = dual ? option_info{e.member}.default_text() : e.default_text();
+        constexpr auto deprecation =
+            dual ? env_deprecation_of(e, option_info{e.member}) : e.deprecation_message();
+        auto env_help = deprecation_note(sentence, not deprecation.empty(), deprecation);
         if(not stated.empty())
         {
           env_help += " (default: " + std::string{stated} + ")";
@@ -2294,12 +2435,14 @@ REFLEX_EXPORT namespace reflex::cli
   {
     template for(constexpr auto e : *trackers.envs)
     {
-      bool passed_on_cli = false;
+      bool             passed_on_cli = false;
+      std::string_view deprecation   = e.deprecation_message();
       template for(constexpr auto o : *trackers.opts)
       {
         if constexpr(o.member == e.member)
         {
           passed_on_cli = trackers.opts_track.template is_used<o>();
+          deprecation   = env_deprecation_of(e, o);
         }
       }
       if(passed_on_cli)
@@ -2312,6 +2455,11 @@ REFLEX_EXPORT namespace reflex::cli
       if(raw == nullptr or *raw == '\0')
       {
         continue;
+      }
+
+      if(not deprecation.empty())
+      {
+        deprecation_warning(name, deprecation);
       }
 
       constexpr auto type = e.type();
@@ -2475,6 +2623,10 @@ REFLEX_EXPORT namespace reflex::cli
             }
             else
             {
+              if constexpr(o.is_deprecated())
+              {
+                deprecation_warning(trackers.current.view, o.deprecation_message());
+              }
               constexpr auto type      = o.type();
               using T                  = [:type:];
               T&             target    = cli.[:o.member:];
@@ -2634,6 +2786,11 @@ REFLEX_EXPORT namespace reflex::cli
                   state_handler(trackers);
                   return 1;
                 }
+                constexpr std::string_view deprecation = alias_deprecation_of(a, o);
+                if(not deprecation.empty())
+                {
+                  deprecation_warning(trackers.current.view, deprecation);
+                }
                 constexpr auto value = alias_value_of<a.annotation>();
                 cli.[:o.member:]     = value;
                 trackers.opts_track.template mark_used<o>(trackers.current.view);
@@ -2682,6 +2839,10 @@ REFLEX_EXPORT namespace reflex::cli
         {
           if(trackers.current.view == cmd.display_name())
           {
+            if constexpr(cmd.is_deprecated())
+            {
+              deprecation_warning(trackers.current.view, cmd.deprecation_message());
+            }
             trackers.cmds_track.template mark_used<cmd>();
             // tokens are all parsed
             if(int rc = apply_environment(cli, trackers, state_handler); rc != 0)

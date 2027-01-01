@@ -152,6 +152,7 @@ forms: `"-f/--flag"`.  If only a long option is needed write `"--flag"`.
 | `.flag()` | Maps to `bool`; presence sets it to `true` |
 | `.counter()` | Maps to `int`/`std::optional<int>`; `-vvv` → `3` |
 | `.default_text(x)` | Appends `(default: x)` to the option's help |
+| `.deprecate(msg)` | Marks the option as going away: `[deprecated]` in help, a warning when typed |
 
 ```cpp
 [[= cli::option{"-v,--verbose", "Verbosity."}.counter()]] int verbose = 0;
@@ -262,6 +263,9 @@ Shell completion offers an alias's switches alongside the option's own.
 
 An alias stores an authored constant, so like a flag it carries no parsed value:
 the option's `cli::validate`, if it has one, does not run on the alias path.
+
+An alias is a word the user types, so one can be retired on its own with
+`.deprecate()` — a switch going away while its option and its siblings stay.
 
 ### Names on the command line
 
@@ -467,7 +471,107 @@ compile time.
 
 ---
 
-## Shell completion
+## Deprecation
+
+`.deprecate("…")` says a spelling is going away.  It sits on an option, an alias,
+an environment variable or a sub-command, and the message is required — the words
+that tell the reader what to use instead.  An empty one is refused at compile
+time.
+
+```cpp
+struct [[= cli::command{"Keeps old spellings alive, loudly."}]] retro
+{
+  [[= cli::option{"-o,--old", "Old switch."}
+      .deprecate("Use --new-flag instead.")]] int old_ = 0;
+  [[= cli::option{"-n,--new", "New switch."}]] int new_ = 0;
+
+  [[= cli::env{"RETRO_LEGACY", "Old variable."}
+      .deprecate("Use RETRO_MODERN instead.")]] int old_var = 0;
+
+  struct [[= cli::command{"Old subcommand."}.deprecate("Use `modern` instead.")]] legacy_cmd
+  {
+    int operator()() const { return 0; }
+  } legacy{};
+};
+```
+
+Deprecated means still works, not removed: nothing is refused and nothing about
+parsing changes.  What changes is that the reader is told, twice — once in the
+help, once on the air.
+
+`--help` leads the row with `[deprecated]` and closes its sentence with the
+advice.  An item nobody deprecated wears no mark:
+
+```
+COMMANDS:
+  legacy       [deprecated] Old subcommand. (Use `modern` instead.)
+
+OPTIONS:
+  -o, --old    [deprecated] Old switch. (Use --new-flag instead.)
+  -n, --new    New switch.
+  --help       Print this message and exit.
+
+ENVIRONMENT VARIABLES
+  RETRO_LEGACY [deprecated] Old variable. (Use RETRO_MODERN instead.)
+```
+
+Using the item warns on stderr and carries on as normal:
+
+```
+$ retro --old 5
+warning: '--old' is deprecated: Use --new-flag instead.
+```
+
+One sentence, and the quotes hold whatever the user has for that item — the
+word they typed, or the name they set:
+
+| Deprecated | `<name>` in the warning | Warned when |
+|---|---|---|
+| option | the switch exactly as typed, `--old` or `-o` | it is matched |
+| alias | the alias switch as typed | it is matched |
+| sub-command | the verb as typed | you descend into it |
+| environment variable | the variable's name | it fills the member |
+| the command itself | the program's name | every run |
+
+The command's own annotation speaks for the whole program: the root's name is
+never typed, so there is nothing to catch and the warning simply says so on
+each run.  Shell completion keeps offering a deprecated switch, and using one
+warns the same way.
+
+A member carrying both an option and a variable is one item spelled two ways, so
+deprecating either marks both; where each spells out advice of its own, the
+variable's own words answer.
+
+An alias is another spelling of its option, so a deprecated option marks every
+alias under it and each warns with the option's advice.  An alias also takes
+`.deprecate()` for itself, which is how one switch retires while its option and
+its siblings stay:
+
+```cpp
+[[= cli::option{"-l,--level", "Log level."},
+   = cli::alias{"-q,--quiet", "Quiet.", 0}.deprecate("Use --level 0.")]] int level = 1;
+```
+
+```
+  -l, --level    Log level.
+  -q, --quiet    [deprecated] Quiet. (Use --level 0.) (alias: --level 0)
+```
+
+```
+$ retro --quiet
+warning: '--quiet' is deprecated: Use --level 0.
+```
+
+Its own advice then answers for its row and its warning, and the option it
+presets stays unmarked.
+
+An argument carries no mark.  A positional is filled by position, not by a word
+the caller typed, so there is no spelling to catch and no word to name in a
+warning.  Say so in its help text instead:
+
+```cpp
+[[= cli::argument{"Name to greet.  Deprecated: use --name."}]] std::optional<std::string> name;
+```
 
 ### Installation
 

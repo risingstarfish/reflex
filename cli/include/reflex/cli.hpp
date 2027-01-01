@@ -28,6 +28,13 @@ REFLEX_EXPORT namespace reflex::cli
       Invoker          invoker = detail::default_invoker)
   {
     auto command = std::filesystem::path{executable}.filename().string();
+
+    constexpr auto annotation = detail::command_annotation_for(remove_cvref(^^Cli));
+    if constexpr(annotation.is_deprecated())
+    {
+      detail::deprecation_warning(command, annotation.deprecation_message());
+    }
+
     return detail::process_cmdline</*show_help*/ true, config.completion.enabled, config.max_width>(
         std::forward<Cli>(cli), command, executable, it, end,
         [](auto const& trackers) {
@@ -118,7 +125,8 @@ REFLEX_EXPORT namespace reflex::cli
           else if(state == parsing_state::mutually_exclusive)
           {
             std::println(
-                std::cerr, "cannot use {} and {} together: an option and its aliases are mutually exclusive",
+                std::cerr,
+                "cannot use {} and {} together: an option and its aliases are mutually exclusive",
                 trackers.current.first_switch, view);
             std::println(std::cerr);
           }
