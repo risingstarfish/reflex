@@ -170,6 +170,23 @@ REFLEX_EXPORT namespace reflex::cli::detail
                 push(long_sw, opt.help());
               }
             });
+            template for(constexpr auto a : *trackers.aliases)
+            {
+              constexpr std::string_view as = *a.s;
+              constexpr std::string_view al = *a.l;
+              constexpr std::string_view ah = *a.help;
+              if(not trackers.opts_track.is_used(a.option_index))
+              {
+                if(not as.empty() and as.starts_with(view))
+                {
+                  push(as, ah);
+                }
+                if(not al.empty() and al.starts_with(view))
+                {
+                  push(al, ah);
+                }
+              }
+            }
           }
           else if(state == cli::detail::parsing_state::missing_argument)
           {
@@ -292,6 +309,23 @@ REFLEX_EXPORT namespace reflex::cli::detail
                 push(short_sw, opt.help());
               }
             });
+            template for(constexpr auto a : *trackers.aliases)
+            {
+              constexpr std::string_view as = *a.s;
+              constexpr std::string_view al = *a.l;
+              constexpr std::string_view ah = *a.help;
+              if(not trackers.opts_track.is_used(a.option_index))
+              {
+                if(not al.empty())
+                {
+                  push(al, ah);
+                }
+                if(not as.empty())
+                {
+                  push(as, ah);
+                }
+              }
+            }
           }
           else if(state == cli::detail::parsing_state::unexpected_argument)
           {

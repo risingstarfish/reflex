@@ -434,6 +434,27 @@ REFLEX_EXPORT namespace reflex::cli
     return out;
   }
 
+  consteval std::string value_text(auto value)
+  {
+    using V = std::remove_cvref_t<decltype(value)>;
+    if constexpr(enum_c<V>)
+    {
+      return std::string{enum_value_name(value)};
+    }
+    else if constexpr(std::same_as<V, bool>)
+    {
+      return value ? std::string{"true"} : std::string{"false"};
+    }
+    else if constexpr(std::integral<V> or std::floating_point<V>)
+    {
+      return number_text(value);
+    }
+    else
+    {
+      return {};
+    }
+  }
+
   struct env
   {
     reflex::constant_string variable = "";
@@ -567,7 +588,7 @@ REFLEX_EXPORT namespace reflex::cli
 
   template <typename T>
     requires(std::is_default_constructible_v<T> && std::is_move_constructible_v<T>)
-  struct alias // TODO: impl
+  struct alias
   {
     reflex::constant_string switches = "";
     reflex::constant_string help     = "";
@@ -598,7 +619,7 @@ REFLEX_EXPORT namespace reflex::cli
    */
   struct validate
   {
-    std::meta::info validator = {};
+    std::meta::info validator = meta::null;
   };
 
   namespace detail
@@ -850,6 +871,29 @@ REFLEX_EXPORT namespace reflex::cli
     }
   };
 
+  struct alias_ref
+  {
+    std::meta::info member       = meta::null;
+    std::meta::info annotation   = meta::null;
+    std::size_t     option_index = 0;
+    constant_string s;
+    constant_string l;
+    constant_string help;
+    constant_string shown_value;
+
+    consteval std::meta::info annotation_type() const
+    {
+      return decay(type_of(annotation));
+    }
+  };
+
+  template <std::meta::info Ann> consteval auto alias_value_of()
+  {
+    constexpr auto t = decay(type_of(Ann));
+    using A          = [:t:];
+    return extract<A const&>(Ann).value;
+  }
+
   /** @brief refuse @p subject of command @p command, pointing at @p loc
    *
    * The messages are assembled rather than formatted because std::format is not
@@ -1075,12 +1119,70 @@ REFLEX_EXPORT namespace reflex::cli
     return command_annotation_of(I);
   }
 
+  template <std::meta::info Mem> consteval void collect_aliases(std::vector<alias_ref>& aliases)
+  {
+    if constexpr(
+        is_nonstatic_data_member(Mem) and is_accessible(Mem, meta::access_context::current()))
+    {
+      template for(constexpr auto a : define_static_array(annotations_of(Mem)))
+      {
+        constexpr auto ai = constant_of(a);
+        constexpr auto at = decay(type_of(ai));
+        if constexpr(meta::is_template_instance_of(at, ^^alias))
+        {
+          using A     = [:at:];
+          A const& al = extract<A const&>(ai);
+          const_assert(
+              meta::has_annotation(Mem, ^^option),
+              "an alias belongs on a cli::option, give this member an option",
+              source_location_of(Mem));
+          using V = std::remove_cvref_t<decltype(al.value)>;
+          const_assert(
+              enum_c<V> or std::same_as<V, bool> or std::integral<V> or std::floating_point<V>,
+              "an alias value must be an enumerator, bool, integer, or floating-point value",
+              source_location_of(Mem));
+          const_assert(
+              is_convertible_type(template_arguments_of(at)[0], type_of(Mem)),
+              "an alias value must convert to its option's member type", source_location_of(Mem));
+          constexpr auto             swt = split_switches(*al.switches);
+          constexpr std::string_view s   = std::get<0>(swt);
+          constexpr std::string_view l   = std::get<1>(swt);
+          const_assert(
+              not(s.empty() and l.empty()),
+              "an alias needs a switch to be typed, spell it: \"-x\", \"--ex\" or \"-x,--ex\"",
+              source_location_of(Mem));
+          for(std::string_view sw : {s, l})
+          {
+            if(not sw.empty() and not sw.starts_with('-'))
+            {
+              std::string message{"the alias switch '"};
+              message += sw;
+              message += "' can never be typed, a switch starts with '-'";
+              const_assert(false, message, source_location_of(Mem));
+            }
+          }
+          aliases.push_back(
+              alias_ref{
+                  .member       = Mem,
+                  .annotation   = ai,
+                  .option_index = 0,
+                  .s            = constant_string{s},
+                  .l            = constant_string{l},
+                  .help         = al.help,
+                  .shown_value  = constant_string{value_text(al.value)},
+              });
+        }
+      }
+    }
+  }
+
   template <std::meta::info I, bool include_install_completion = true> constexpr auto raw_parse()
   {
     std::vector<std::meta::info> arguments;
     std::vector<std::meta::info> options;
     std::vector<std::meta::info> sub_commands;
     std::vector<std::meta::info> env_vars;
+    std::vector<alias_ref>       aliases;
 
     // Where the built-in --version line belongs: the declaration point of the
     // static member carrying the version. Unset until such a member shows up.
@@ -1267,6 +1369,7 @@ REFLEX_EXPORT namespace reflex::cli
             env_vars.push_back(mem);
           }
         }
+        collect_aliases<mem>(aliases);
       }
     }
 
@@ -1309,9 +1412,61 @@ REFLEX_EXPORT namespace reflex::cli
       }
     }
 
+    for(auto& al : aliases)
+    {
+      bool have = false;
+      for(std::size_t i = 0; i < options.size(); ++i)
+      {
+        if(option_info{options[i]}.member == al.member)
+        {
+          al.option_index = i;
+          have            = true;
+          break;
+        }
+      }
+      const_assert(
+          have, "an alias belongs on a cli::option, give this member an option",
+          source_location_of(al.member));
+    }
+    for(std::size_t x = 0; x < aliases.size(); ++x)
+    {
+      const alias_ref& al = aliases[x];
+      for(std::string_view sw : {std::string_view{*al.s}, std::string_view{*al.l}})
+      {
+        if(sw.empty())
+        {
+          continue;
+        }
+        for(auto m : options)
+        {
+          const auto o = option_info{m};
+          if((not o.switches.s->empty() and sw == *o.switches.s)
+             or (not o.switches.l->empty() and sw == *o.switches.l))
+          {
+            std::string message{"the alias switch '"};
+            message += sw;
+            message += "' is already used, give the alias a switch no option or alias takes";
+            const_assert(false, message, source_location_of(al.member));
+          }
+        }
+        for(std::size_t y = 0; y < x; ++y)
+        {
+          const alias_ref& other = aliases[y];
+          if(sw == *other.s or sw == *other.l)
+          {
+            std::string message{"two aliases cannot share the switch '"};
+            message += sw;
+            message += "', give each a switch of its own";
+            const_assert(false, message, source_location_of(al.member));
+          }
+        }
+      }
+    }
+
     return std::tuple{define_static_array(arguments),    define_static_array(options),
                       define_static_array(sub_commands), define_static_array(env_vars),
-                      define_static_array(sections),     define_static_array(option_sections)};
+                      define_static_array(sections),     define_static_array(option_sections),
+                      define_static_array(aliases)};
   }
 
   template <std::meta::info I, bool include_install_completion = true> constexpr auto parse()
@@ -1375,6 +1530,7 @@ REFLEX_EXPORT namespace reflex::cli
     static constexpr auto        option_infos    = std::get<1>(raw);
     static constexpr auto        sections        = std::get<4>(raw);
     static constexpr auto        option_sections = std::get<5>(raw);
+    static constexpr auto        aliases         = std::get<6>(raw);
     static constexpr std::size_t min_id_size     = 16;
 
     if(auto pos = program.find_last_of("/\\"); pos != std::string_view::npos)
@@ -1422,6 +1578,21 @@ REFLEX_EXPORT namespace reflex::cli
           return opt.switches.s->size();
         }
         return opt.switches.s->size() + opt.switches.l->size() + 2;
+      }();
+      help_id_size = std::max(help_id_size, sz);
+    }
+    template for(constexpr auto a : aliases)
+    {
+      constexpr auto sz = [&]() consteval {
+        if(a.s->empty())
+        {
+          return a.l->size();
+        }
+        if(a.l->empty())
+        {
+          return a.s->size();
+        }
+        return a.s->size() + a.l->size() + 2;
       }();
       help_id_size = std::max(help_id_size, sz);
     }
@@ -1514,6 +1685,27 @@ REFLEX_EXPORT namespace reflex::cli
         }
         std::println(
             "  {:{}} {}", switches_str, help_id_size, wrapped(help_text, help_width, help_break));
+
+        template for(constexpr auto a : aliases)
+        {
+          if constexpr(a.member == opt.member)
+          {
+            constexpr std::string_view parent =
+                l->empty() ? std::string_view{*s} : std::string_view{*l};
+            constexpr std::string_view as = *a.s;
+            constexpr std::string_view al = *a.l;
+            constexpr std::string_view ah = *a.help;
+            constexpr std::string_view av = *a.shown_value;
+            std::string alias_switches    = as.empty() ? std::string{al}
+                                          : al.empty() ? std::string{as}
+                                                       : std::string{as} + ", " + std::string{al};
+            std::string alias_help =
+                std::string{ah} + " (alias: " + std::string{parent} + " " + std::string{av} + ")";
+            std::println(
+                "  {:{}} {}", alias_switches, help_id_size,
+                wrapped(alias_help, help_width, help_break));
+          }
+        }
       }
 
       std::println();
@@ -1850,6 +2042,8 @@ REFLEX_EXPORT namespace reflex::cli
         command_info::from_info_range(std::get<2>(_raw)) | std::ranges::to<std::vector>();
     static constexpr constant<std::vector<env_info>> envs =
         env_info::from_info_range(std::get<3>(_raw)) | std::ranges::to<std::vector>();
+    static constexpr constant<std::vector<alias_ref>> aliases =
+        std::get<6>(_raw) | std::ranges::to<std::vector>();
 
     Cmd& root;
 
@@ -2259,6 +2453,27 @@ REFLEX_EXPORT namespace reflex::cli
             }
 
             found = true;
+            break;
+          }
+          template for(constexpr auto a : *trackers.aliases)
+          {
+            if constexpr(a.member == o.member)
+            {
+              constexpr std::string_view as = *a.s;
+              constexpr std::string_view al = *a.l;
+              if((not as.empty() and trackers.current.view == as)
+                 or (not al.empty() and trackers.current.view == al))
+              {
+                constexpr auto value = alias_value_of<a.annotation>();
+                cli.[:o.member:]     = value;
+                trackers.opts_track.template mark_used<o>();
+                found = true;
+                break;
+              }
+            }
+          }
+          if(found)
+          {
             break;
           }
         }

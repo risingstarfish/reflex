@@ -158,6 +158,56 @@ forms: `"-f/--flag"`.  If only a long option is needed write `"--flag"`.
 [[= cli::option{"-o,--output",  "Output file."}]] std::string output;
 ```
 
+### `cli::alias`
+
+An alias is an extra switch on an **option's member** that stores a fixed value,
+authored in the annotation, instead of parsing one from the command line.  It is
+written beside the option it belongs to:
+
+```cpp
+[[
+    = cli::option{"--log-level", "Log level."}.default_text(level::info),
+    = cli::alias{"-v,--verbose", "Verbose logging.", level::debug},
+    = cli::alias{"-q,--quiet",   "Only errors.",     level::err}
+]] level log_level = level::info;
+```
+
+Typing `-v` (or `--verbose`) stores `level::debug` and consumes no value token —
+it behaves like a flag that sets a chosen value rather than `true`.  The option's
+own switch still parses a value normally, and whichever of the option and its
+aliases comes last on the line wins.  An alias marks its option used, so it
+suppresses the option's environment value the same way the option itself does.
+
+The value may be an enumerator, a `bool`, an integer, or a floating-point value;
+each is shown in the words `--help` uses — an enumerator by its name, and a float
+rounded to the shortest form that reads back the same value (`2.0`, never `2`).
+
+Each alias prints as its own row directly beneath its option, with the option's
+switch and the value it stands for appended to the help:
+
+```
+  --log-level      Log level. (default: info)
+  -v, --verbose    Verbose logging. (alias: --log-level debug)
+  -q, --quiet      Only errors. (alias: --log-level err)
+```
+
+Shell completion offers an alias's switches alongside the option's own.
+
+#### What an alias cannot do
+
+| Refused | Why |
+|---|---|
+| an alias on a member that has no `cli::option` | an alias is an extra spelling of an option, so the option has to be there |
+| an alias switch that repeats one of its option's switches | the parser could not tell the two apart, and one would never be reached |
+| two aliases sharing one switch | same — one of the two could never be typed |
+| an alias with no switch | an alias is something you type; with no switch there is nothing to type |
+| an alias switch that does not start with `-` | a token without the dash goes to argument lookup, so that switch could never be reached |
+| an alias value that does not convert to the member's type | the value it stores has to fit the member |
+| an alias value that is not an enumerator, `bool`, integer or floating-point value | only these have words to print in help |
+
+An alias stores an authored constant, so like a flag it carries no parsed value:
+the option's `cli::validate`, if it has one, does not run on the alias path.
+
 ### Names on the command line
 
 An argument, a sub-command and an environment variable each take their name from
