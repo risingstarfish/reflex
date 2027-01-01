@@ -675,7 +675,13 @@ REFLEX_EXPORT namespace reflex::cli
     consteval alias(reflex::constant_string sw, reflex::constant_string h, T t)
         : switches{sw}, help{h}, value{std::move(t)}
     {}
+
+    consteval alias(reflex::constant_string sw, reflex::constant_string h)
+        : switches{sw}, help{h}, value{true}
+    {}
   };
+
+  alias(reflex::constant_string, reflex::constant_string) -> alias<bool>;
 
   struct command
   {
@@ -1220,6 +1226,34 @@ REFLEX_EXPORT namespace reflex::cli
           const_assert(
               is_convertible_type(template_arguments_of(at)[0], type_of(Mem)),
               "an alias value must convert to its option's member type", source_location_of(Mem));
+
+          if constexpr(meta::has_annotation(Mem, ^^option))
+          {
+            constexpr option_info o{Mem};
+            constexpr bool        toggles = o.is_flag() and not o.is_counter();
+            if constexpr(toggles)
+            {
+              constexpr std::string_view msg =
+                  "a flag's alias is a toggle that sets the flag, so it carries no value — "
+                  "spell it with the switches and the help only";
+              if constexpr(std::same_as<V, bool>)
+              {
+                const_assert(al.value, msg, source_location_of(Mem));
+              }
+              else
+              {
+                const_assert(false, msg, source_location_of(Mem));
+              }
+            }
+            else if constexpr(std::same_as<V, bool> and type_of(Mem) != ^^bool)
+            {
+              const_assert(
+                  false,
+                  "a bool alias belongs to a flag option — this member is not a bool, give the "
+                  "alias its value",
+                  source_location_of(Mem));
+            }
+          }
           constexpr auto             swt = split_switches(*al.switches);
           constexpr std::string_view s   = std::get<0>(swt);
           constexpr std::string_view l   = std::get<1>(swt);
@@ -1775,8 +1809,13 @@ REFLEX_EXPORT namespace reflex::cli
             std::string alias_switches    = as.empty() ? std::string{al}
                                           : al.empty() ? std::string{as}
                                                        : std::string{as} + ", " + std::string{al};
-            std::string alias_help =
-                std::string{ah} + " (alias: " + std::string{parent} + " " + std::string{av} + ")";
+
+            constexpr bool toggle     = opt.is_flag() and not opt.is_counter();
+            std::string    alias_help = std::string{ah}
+                                      + " (alias: "
+                                      + std::string{parent}
+                                      + (toggle ? std::string{} : " " + std::string{av})
+                                      + ")";
             std::println(
                 "  {:{}} {}", alias_switches, help_id_size,
                 wrapped(alias_help, help_width, help_break));

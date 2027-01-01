@@ -216,6 +216,25 @@ The value may be an enumerator, a `bool`, an integer, or a floating-point value;
 each is shown in the words `--help` uses — an enumerator by its name, and a float
 rounded to the shortest form that reads back the same value (`2.0`, never `2`).
 
+An alias of a `.flag()` option carries no value: a flag is a toggle, and its
+presence *is* the value.  Such an alias is spelled with switches and help only,
+its presence sets the flag, and its row prints the option's switch with no
+value.  Passing a value to a flag's alias is a compile error.  (A `.counter()`
+option shares the flag bit but is no toggle — its alias presets an authored
+count, so it keeps its value.)
+
+```cpp
+[[
+    = cli::option{"--noconfirm", "Bypass prompts."}.flag(),
+    = cli::alias{"-y,--yes", "Assume yes."}
+]] bool noconfirm = false;
+```
+
+```
+  --noconfirm     Bypass prompts.
+  -y, --yes       Assume yes. (alias: --noconfirm)
+```
+
 Each alias prints as its own row directly beneath its option, with the option's
 switch and the value it stands for appended to the help:
 
@@ -238,6 +257,8 @@ Shell completion offers an alias's switches alongside the option's own.
 | an alias switch that does not start with `-` | a token without the dash goes to argument lookup, so that switch could never be reached |
 | an alias value that does not convert to the member's type | the value it stores has to fit the member |
 | an alias value that is not an enumerator, `bool`, integer or floating-point value | only these have words to print in help |
+| a value on a `.flag()` option's alias | a flag is a toggle — its presence is the value, so the alias has none to carry |
+| a `bool` alias on a non-`bool` member | the valueless alias spelling is a flag's toggle; an option that takes a value needs its value |
 
 An alias stores an authored constant, so like a flag it carries no parsed value:
 the option's `cli::validate`, if it has one, does not run on the alias path.
