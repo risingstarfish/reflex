@@ -12,10 +12,10 @@
 using namespace reflex;
 using namespace std::string_view_literals;
 
-// Deprecation is a `.deprecate("msg")` annotation on an option, sub-command,
-// or environment variable. Its row in --help leads with "[deprecated]" and
-// closes with the advice; using the item — typing it, descending into it,
-// filling from it — prints
+// Deprecation is a `.deprecate("msg")` annotation on an option, an alias, a
+// sub-command, or an environment variable. Its row in --help leads with
+// "[deprecated: msg]" ahead of the help; using the item — typing it, descending
+// into it, filling from it — prints
 //     warning: '<spelling>' is deprecated: <msg>
 // on stderr and carries on as normal. Deprecated means still works, not
 // removed. An argument carries no mark: a positional is filled by position, so
@@ -91,7 +91,7 @@ std::string one_line(std::string_view text)
 }
 } // namespace
 
-TEST_CASE("reflex::cli: help leads a deprecated row with [deprecated] and names the advice")
+TEST_CASE("reflex::cli: help brackets a deprecated row's advice ahead of its help")
 {
   retro      cmd{};
   const auto out =
@@ -99,20 +99,21 @@ TEST_CASE("reflex::cli: help leads a deprecated row with [deprecated] and names 
 
   const auto flattened = one_line(out);
 
-  CHECK(contains(flattened, "[deprecated] Old switch. (Use --new flag instead.)"));
-  CHECK(contains(flattened, "[deprecated] Old toggle. (Use --latter.)"));
-  CHECK(contains(flattened, "[deprecated] Old variable. (Use RETRO_MODERN instead.)"));
-  CHECK(contains(flattened, "[deprecated] Old subcommand. (Use `modern` instead.)"));
-  CHECK(contains(flattened, "[deprecated] Quiet. (Use --level 0.) (alias: --level 0)"));
-  CHECK(contains(flattened, "[deprecated] Warp three. (Use --speed.) (alias: --warp 3)"));
+  CHECK(contains(flattened, "[deprecated: Use --new flag instead.] Old switch."));
+  CHECK(contains(flattened, "[deprecated: Use --latter.] Old toggle."));
+  CHECK(contains(flattened, "[deprecated: Use RETRO_MODERN instead.] Old variable."));
+  CHECK(contains(flattened, "[deprecated: Use `modern` instead.] Old subcommand."));
+  CHECK(contains(flattened, "[deprecated: Use --level 0.] Quiet. (alias: --level 0)"));
+  CHECK(contains(flattened, "[deprecated: Use --speed.] Warp three. (alias: --warp 3)"));
   // An item nobody deprecated wears no mark, and a positional wears none even
   // beside deprecated ones: it is filled by position, so there is no spelling
-  // to mark.
-  CHECK_FALSE(contains(out, "[deprecated] New switch."));
+  // to mark. A mark closes just before the help, so a bare "]" there means one
+  // was printed.
+  CHECK_FALSE(contains(flattened, "] New switch."));
   CHECK_FALSE(contains(out, "New switch. ("));
-  CHECK_FALSE(contains(out, "[deprecated] Positional name."));
+  CHECK_FALSE(contains(flattened, "] Positional name."));
   // A retired alias marks only its own row; the option it presets is live.
-  CHECK_FALSE(contains(flattened, "[deprecated] Log level."));
+  CHECK_FALSE(contains(flattened, "] Log level."));
 }
 
 TEST_CASE("reflex::cli: typing a deprecated option warns on stderr and still parses")

@@ -152,7 +152,7 @@ forms: `"-f/--flag"`.  If only a long option is needed write `"--flag"`.
 | `.flag()` | Maps to `bool`; presence sets it to `true` |
 | `.counter()` | Maps to `int`/`std::optional<int>`; `-vvv` → `3` |
 | `.default_text(x)` | Appends `(default: x)` to the option's help |
-| `.deprecate(msg)` | Marks the option as going away: `[deprecated]` in help, a warning when typed |
+| `.deprecate(msg)` | Marks the option as going away: `[deprecated: msg]` in help, a warning when typed |
 
 ```cpp
 [[= cli::option{"-v,--verbose", "Verbosity."}.counter()]] int verbose = 0;
@@ -499,20 +499,21 @@ Deprecated means still works, not removed: nothing is refused and nothing about
 parsing changes.  What changes is that the reader is told, twice — once in the
 help, once on the air.
 
-`--help` leads the row with `[deprecated]` and closes its sentence with the
-advice.  An item nobody deprecated wears no mark:
+`--help` puts the advice in brackets ahead of the row's help, so a bracket says
+what a row *is* and a parenthesis keeps saying what it *does*.  An item nobody
+deprecated wears no mark:
 
 ```
 COMMANDS:
-  legacy       [deprecated] Old subcommand. (Use `modern` instead.)
+  legacy       [deprecated: Use `modern` instead.] Old subcommand.
 
 OPTIONS:
-  -o, --old    [deprecated] Old switch. (Use --new-flag instead.)
+  -o, --old    [deprecated: Use --new-flag instead.] Old switch.
   -n, --new    New switch.
   --help       Print this message and exit.
 
 ENVIRONMENT VARIABLES
-  RETRO_LEGACY [deprecated] Old variable. (Use RETRO_MODERN instead.)
+  RETRO_LEGACY [deprecated: Use RETRO_MODERN instead.] Old variable.
 ```
 
 Using the item warns on stderr and carries on as normal:
@@ -554,7 +555,7 @@ its siblings stay:
 
 ```
   -l, --level    Log level.
-  -q, --quiet    [deprecated] Quiet. (Use --level 0.) (alias: --level 0)
+  -q, --quiet    [deprecated: Use --level 0.] Quiet. (alias: --level 0)
 ```
 
 ```

@@ -1753,7 +1753,7 @@ REFLEX_EXPORT namespace reflex::cli
     {
       return std::string{help};
     }
-    return "[deprecated] " + std::string{help} + " (" + std::string{message} + ")";
+    return "[deprecated: " + std::string{message} + "] " + std::string{help};
   }
 
   inline void deprecation_warning(std::string_view spelling, std::string_view message)
