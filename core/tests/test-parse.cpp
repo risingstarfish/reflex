@@ -254,6 +254,16 @@ TEST_CASE("reflex::parse: a duration reads its unit off the suffix")
     CHECK_EQ(*parse_strict<nanoseconds>("1s"), 1s);
   }
 
+  SUBCASE("the calendar units std::chrono prints no word for have one here")
+  {
+    CHECK_EQ(*parse_strict<days>("5d"), days{5});
+    CHECK_EQ(*parse_strict<weeks>("2w"), weeks{2});
+    CHECK_EQ(*parse_strict<months>("3mo"), months{3});
+    CHECK_EQ(*parse_strict<years>("1y"), years{1});
+    // "mo" is no more a start of "min" than "m" is.
+    CHECK_EQ(*parse_strict<nanoseconds>("1mo"), months{1});
+  }
+
   SUBCASE("a bare number is in the destination's own units")
   {
     // The only rule that stays consistent across destination types. Reading a

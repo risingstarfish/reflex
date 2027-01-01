@@ -101,6 +101,7 @@
 #include <reflex/heapless/vector.hpp>
 
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
@@ -434,6 +435,67 @@ REFLEX_EXPORT namespace reflex::cli
     return out;
   }
 
+  template <duration_c D> consteval std::string duration_text(D value)
+  {
+    static_assert(
+        std::integral<typename D::rep> or std::floating_point<typename D::rep>,
+        "duration_text needs a duration whose rep is integral or floating");
+
+    // The period is matched against the standard durations' own periods — a
+    // period is a ratio, never a duration type, so `same_as<P, seconds>` would
+    // match nothing. The words must be the ones the duration parser accepts:
+    // what the help prints has to read back as the value it names.
+    constexpr std::string_view suffix = []() consteval noexcept {
+      using P = typename D::period;
+      if constexpr(std::same_as<P, std::chrono::nanoseconds::period>)
+      {
+        return "ns";
+      }
+      else if constexpr(std::same_as<P, std::chrono::microseconds::period>)
+      {
+        return "us";
+      }
+      else if constexpr(std::same_as<P, std::chrono::milliseconds::period>)
+      {
+        return "ms";
+      }
+      else if constexpr(std::same_as<P, std::chrono::seconds::period>)
+      {
+        return "s";
+      }
+      else if constexpr(std::same_as<P, std::chrono::minutes::period>)
+      {
+        return "min";
+      }
+      else if constexpr(std::same_as<P, std::chrono::hours::period>)
+      {
+        return "h";
+      }
+      else if constexpr(std::same_as<P, std::chrono::days::period>)
+      {
+        return "d";
+      }
+      else if constexpr(std::same_as<P, std::chrono::weeks::period>)
+      {
+        return "w";
+      }
+      else if constexpr(std::same_as<P, std::chrono::months::period>)
+      {
+        return "mo";
+      }
+      else if constexpr(std::same_as<P, std::chrono::years::period>)
+      {
+        return "y";
+      }
+      else
+      {
+        return "";
+      }
+    }();
+
+    return number_text(value.count()) + suffix;
+  }
+
   consteval std::string value_text(auto value)
   {
     using V = std::remove_cvref_t<decltype(value)>;
@@ -444,6 +506,10 @@ REFLEX_EXPORT namespace reflex::cli
     else if constexpr(std::same_as<V, bool>)
     {
       return value ? std::string{"true"} : std::string{"false"};
+    }
+    else if constexpr(duration_c<V>)
+    {
+      return duration_text(value);
     }
     else if constexpr(std::integral<V> or std::floating_point<V>)
     {
@@ -494,6 +560,11 @@ REFLEX_EXPORT namespace reflex::cli
     template <std::floating_point F> consteval env& default_text(F value)
     {
       return default_text(reflex::constant_string{number_text(value)});
+    }
+
+    template <duration_c D> consteval env& default_text(D value)
+    {
+      return default_text(reflex::constant_string{duration_text(value)});
     }
   };
 
@@ -583,6 +654,11 @@ REFLEX_EXPORT namespace reflex::cli
     template <std::floating_point F> consteval option& default_text(F value)
     {
       return default_text(reflex::constant_string{number_text(value)});
+    }
+
+    template <duration_c D> consteval option& default_text(D value)
+    {
+      return default_text(reflex::constant_string{duration_text(value)});
     }
   };
 

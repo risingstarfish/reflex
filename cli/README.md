@@ -151,12 +151,40 @@ forms: `"-f/--flag"`.  If only a long option is needed write `"--flag"`.
 |---|---|
 | `.flag()` | Maps to `bool`; presence sets it to `true` |
 | `.counter()` | Maps to `int`/`std::optional<int>`; `-vvv` → `3` |
+| `.default_text(x)` | Appends `(default: x)` to the option's help |
 
 ```cpp
 [[= cli::option{"-v,--verbose", "Verbosity."}.counter()]] int verbose = 0;
 [[= cli::option{"-q,--quiet",   "Suppress output."}.flag()]] bool quiet = false;
 [[= cli::option{"-o,--output",  "Output file."}]] std::string output;
 ```
+
+#### Stating a default
+
+`.default_text` takes the words `--help` shows beside the option.  A sentence
+states itself; a number prints as the shortest form that reads back the same
+value; a `std::chrono` duration prints the way the option parser reads one —
+a count and the unit's short word — so the words in the help can be typed
+back verbatim:
+
+```cpp
+[[= cli::option{"-y,--timeout", "Time to wait."}
+    .default_text(std::chrono::seconds{30})]] std::chrono::seconds timeout{30};
+[[= cli::option{"-c,--backoff", "Retry delay."}
+    .default_text(std::chrono::milliseconds{-250})]] std::chrono::milliseconds backoff{-250};
+```
+
+```
+  -y, --timeout    Time to wait. (default: 30s)
+  -c, --backoff    Retry delay. (default: -250ms)
+```
+
+The units a duration value accepts: `ns`, `us`, `ms`, `s`, `min`, `h`, `d`,
+`w`, `mo`, `y`; a bare number is in the member's own units.  A period with no
+word of its own — `std::chrono::duration<double, std::ratio<90>>`, say —
+prints as a bare count, which reads back in the member's units and means the
+same thing.  `cli::env` takes the same modifier and states its default the
+same way.
 
 ### `cli::alias`
 

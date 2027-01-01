@@ -3,6 +3,8 @@
 #include <reflex/cli.hpp>
 #include <testutils.hpp>
 
+#include <chrono>
+#include <ratio>
 #include <sstream>
 #include <string>
 
@@ -69,6 +71,19 @@ struct[[= cli::command{"Options that state their defaults in words."}]] tuned
   [[= cli::option{"-s,--scale", "Scale factor."}.default_text(2.0)]] //
       double scale = 2.0;
 
+  [[= cli::option{"-y,--timeout", "Time to wait."}.default_text(std::chrono::seconds{30})]] //
+      std::chrono::seconds timeout{30};
+
+  [[= cli::option{"-c,--backoff", "Delay between retries."}.default_text(
+      std::chrono::milliseconds{-250})]] std::chrono::milliseconds backoff{-250};
+
+  [[= cli::option{"-m,--margin", "Slack to leave."}.default_text(
+      std::chrono::duration<double, std::milli>{1.5})]] std::chrono::duration<double, std::milli>
+      margin{1.5};
+
+  [[= cli::option{"-D,--lease", "Lease length."}.default_text(std::chrono::days{2})]] //
+      std::chrono::days lease{2};
+
   [[= cli::option{"-w,--workers", "Worker count."}]] int workers = 2;
 
   int operator()() const
@@ -94,6 +109,9 @@ struct[[= cli::command{"Environment variables that state their defaults."}]] gro
 
   [[= cli::env{"GROUND_DRY", "Whether to skip the wash."}]] //
       bool dry = false;
+
+  [[= cli::env{"GROUND_GAP", "Spacing between passes."}.default_text(std::chrono::minutes{5})]] //
+      std::chrono::minutes gap{5};
 
   int operator()() const
   {
@@ -252,6 +270,13 @@ TEST_CASE("reflex::cli: an option that states its default prints it in words")
   // does not read as an integer.
   CHECK(has_row(out, "-t, --tolerance", "Match tolerance. (default: 0.1)"));
   CHECK(has_row(out, "-s, --scale", "Scale factor. (default: 2.0)"));
+  // A duration states itself the way the option parser reads it back: a count
+  // and the unit's short name. A period the parser has no word for prints as a
+  // bare count, which it reads in the member's own units.
+  CHECK(has_row(out, "-y, --timeout", "Time to wait. (default: 30s)"));
+  CHECK(has_row(out, "-c, --backoff", "Delay between retries. (default: -250ms)"));
+  CHECK(has_row(out, "-m, --margin", "Slack to leave. (default: 1.5ms)"));
+  CHECK(has_row(out, "-D, --lease", "Lease length. (default: 2d)"));
   // An option that states none prints no default, initializer or not.
   CHECK(has_row(out, "-w, --workers", "Worker count."));
 }
@@ -267,4 +292,5 @@ TEST_CASE("reflex::cli: an environment variable that states its default prints i
   CHECK(has_row(out, "CACHE_DIR", "Where the cache lives. (default: ~/.cache/grounded)"));
   CHECK(has_row(out, "GROUND_LEVEL", "How deep to dig. (default: 3)"));
   CHECK(has_row(out, "GROUND_DRY", "Whether to skip the wash."));
+  CHECK(has_row(out, "GROUND_GAP", "Spacing between passes. (default: 5min)"));
 }

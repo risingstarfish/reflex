@@ -252,9 +252,11 @@ REFLEX_EXPORT namespace reflex
 
   /** @brief a duration written the way a person writes one
    *
-   * A number with an optional unit suffix: `100ms`, `1.5s`, `250us`, `2min`.
-   * The suffixes are the ones std::chrono itself prints, so a value read here
-   * and a value formatted with std::format round trip.
+   * A number with an optional unit suffix: `100ms`, `1.5s`, `250us`, `2min`,
+   * `2d`. The suffixes up through `d` are the ones std::chrono itself prints,
+   * so a value read here and a value formatted with std::format round trip;
+   * `w`, `mo` and `y` stand in for the calendar durations chrono prints with
+   * no word at all.
    *
    * A bare number is in the destination's own units, so `parse<milliseconds>`
    * of "100" is 100ms and `parse<seconds>` of "100" is 100s. That is the only
@@ -290,12 +292,16 @@ REFLEX_EXPORT namespace reflex
       double           nanoseconds;
     };
     static constexpr std::array units{
-        unit{"min", 60.0 * 1e9  },
-        unit{"ns",  1.0         },
-        unit{"us",  1e3         },
-        unit{"ms",  1e6         },
-        unit{"h",   3600.0 * 1e9},
-        unit{"s",   1e9         },
+        unit{"ns",  1.0             },
+        unit{"us",  1e3             },
+        unit{"ms",  1e6             },
+        unit{"s",   1e9             },
+        unit{"min", 60.0 * 1e9      },
+        unit{"h",   3600.0 * 1e9    },
+        unit{"d",   86400.0 * 1e9   },
+        unit{"w",   604800.0 * 1e9  },
+        unit{"mo",  2629746.0 * 1e9 },
+        unit{"y",   31556952.0 * 1e9},
     };
 
     using target_period = typename Duration::period;
