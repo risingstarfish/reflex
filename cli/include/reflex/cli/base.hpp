@@ -2046,16 +2046,6 @@ REFLEX_EXPORT namespace reflex::cli
     return std::unexpected(std::move(message));
   };
 
-  /** @brief the shapes a check may answer with, tried in order
-   *
-   *  - `has_value()` and `error()` — `std::expected` and any type shaped like
-   *    it: disengaged is the failure, `error()` carries the text;
-   *  - `has_value()` and `value()` — `std::optional` and its like: an engaged
-   *    optional *is* the error, holding the text;
-   *  - a `bool` status and `error()` — same polarity as `expected`: false is
-   *    the failure, `error()` carries the text;
-   *  - a bare `bool` — a status with nothing to say.
-   */
   constexpr auto wrap_check_result =
       []<typename R>(R const& result) -> std::expected<void, std::string> {
     if constexpr(requires {
