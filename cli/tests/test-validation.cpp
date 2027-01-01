@@ -4,6 +4,7 @@
 #include <testutils.hpp>
 
 #include <expected>
+#include <optional>
 
 using namespace reflex;
 using namespace std::string_view_literals;
@@ -310,6 +311,103 @@ std::expected<void, std::string_view> hush_ok(const hushed& cmd)
   }
   return {};
 }
+
+// The optional answer shape: an engaged optional is the error, holding the
+// message; nullopt is the pass.
+std::optional<std::string> named_ok(std::string_view name)
+{
+  if(name == "bad")
+  {
+    return "name must not be bad";
+  }
+  return std::nullopt;
+}
+
+// A custom type shaped like an expected: has_value() decides, error() speaks.
+struct check_result
+{
+  bool        engaged;
+  std::string text;
+
+  bool has_value() const
+  {
+    return engaged;
+  }
+  std::string error() const
+  {
+    return text;
+  }
+};
+
+// The same answer by view — safe, the report copies while the result lives.
+std::optional<std::string_view> word_ok(std::string_view word)
+{
+  if(word == "bad")
+  {
+    return "word must not be bad";
+  }
+  return std::nullopt;
+}
+
+check_result mode_ok(std::string_view mode)
+{
+  if(mode == "bad")
+  {
+    return check_result{false, "mode must not be bad"};
+  }
+  if(mode == "mute")
+  {
+    return check_result{false, ""};
+  }
+  return check_result{true, ""};
+}
+
+// A custom type shaped like a bool status that carries its text — by view
+// over a literal, which the eager copy into the report keeps alive.
+struct verdict
+{
+  bool             good;
+  std::string_view text;
+
+  explicit operator bool() const
+  {
+    return good;
+  }
+  std::string_view error() const
+  {
+    return text;
+  }
+};
+
+verdict tag_ok(std::string_view tag)
+{
+  if(tag == "bad")
+  {
+    return verdict{false, "tag must not be bad"};
+  }
+  return verdict{true, ""};
+}
+
+struct[[= cli::command{"Checks answering with optional or a custom type."}]] shaped
+{
+  [[= cli::option{"-n,--name", "Checked by an optional."}, = cli::validate{^^named_ok}]] //
+  std::string name = "set";
+
+  [[= cli::option{"-m,--mode", "Checked like an expected."}, = cli::validate{^^mode_ok}]] //
+  std::string mode = "run";
+
+  [[= cli::option{"-t,--tag", "Checked like a bool that carries text."},
+      = cli::validate{^^tag_ok}]] //
+  std::string tag = "v1";
+
+  [[= cli::option{"-w,--word", "Checked by an optional holding a view."}, = cli::validate{^^word_ok}]] //
+  std::string word = "hi";
+
+  int operator()() const
+  {
+    return 0;
+  }
+};
 } // namespace
 
 TEST_CASE("reflex::cli: an option validator gates the value it is given")
@@ -671,5 +769,56 @@ TEST_CASE("reflex::cli: a command check answers like a validator does")
     CHECK(rc != 0);
     CHECK(captured.second.find("invalid options: failed validation") != std::string::npos);
     CHECK(captured.second.find("Success") == std::string::npos);
+  }
+}
+
+TEST_CASE("reflex::cli: a validator may answer with optional or a custom result type")
+{
+  auto run_shaped = [](std::initializer_list<std::string_view> args) {
+    shaped     cmd{};
+    int        rc = -1;
+    const auto captured = testutils::capture_out_err([&] { rc = cli::run(cmd, args); });
+    return std::pair{rc, captured.second};
+  };
+
+  SUBCASE("nullopt, an engaged custom type, and a true status all pass")
+  {
+    const auto [rc, err]
+        = run_shaped({"shaped"sv, "--name"sv, "fine"sv, "--mode"sv, "go"sv, "--tag"sv, "new"sv});
+    CHECK(rc == 0);
+    CHECK(err.empty());
+  }
+  SUBCASE("an engaged optional is the error and carries the message")
+  {
+    const auto [rc, err] = run_shaped({"shaped"sv, "--name"sv, "bad"sv});
+    CHECK(rc != 0);
+    CHECK(
+        err.find("invalid value for option --name: bad (name must not be bad)") != std::string::npos);
+  }
+  SUBCASE("a custom expected reports its message")
+  {
+    const auto [rc, err] = run_shaped({"shaped"sv, "--mode"sv, "bad"sv});
+    CHECK(rc != 0);
+    CHECK(
+        err.find("invalid value for option --mode: bad (mode must not be bad)") != std::string::npos);
+  }
+  SUBCASE("a custom expected with nothing to say reads as a plain failure")
+  {
+    const auto [rc, err] = run_shaped({"shaped"sv, "--mode"sv, "mute"sv});
+    CHECK(rc != 0);
+    CHECK(err.find("invalid value for option --mode: mute (failed validation)") != std::string::npos);
+  }
+  SUBCASE("a custom bool status carries its text, view over a literal included")
+  {
+    const auto [rc, err] = run_shaped({"shaped"sv, "--tag"sv, "bad"sv});
+    CHECK(rc != 0);
+    CHECK(err.find("invalid value for option --tag: bad (tag must not be bad)") != std::string::npos);
+  }
+  SUBCASE("an optional holding a view carries the message too")
+  {
+    const auto [rc, err] = run_shaped({"shaped"sv, "--word"sv, "bad"sv});
+    CHECK(rc != 0);
+    CHECK(
+        err.find("invalid value for option --word: bad (word must not be bad)") != std::string::npos);
   }
 }

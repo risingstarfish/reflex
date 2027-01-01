@@ -450,9 +450,18 @@ invalid value for option --port: 80 (port must be between 1024 and 65535)
 ```
 
 A plain `bool` is accepted as shorthand, and `false` reports
-`(failed validation)`.  A validator may also take the command before the
-value — `(cli, value)` — or be a member of the command.  A repeated argument
-validates each element as it is parsed.
+`(failed validation)`.  An `std::optional<std::string>` answers in the other
+polarity: an engaged optional *is* the error and carries the message, and
+`std::nullopt` passes.  A custom result type is accepted when it is shaped
+like one of these — `has_value()` with `error()` reads as an expected,
+`has_value()` with `value()` as an optional, and a `bool` status with
+`error()` carries text too.  The error text is copied into the report while
+the check's result is still alive, so a `string_view` over a literal is as
+good as a `std::string`.
+
+A validator may also take the command before the value — `(cli, value)` — or
+be a member of the command.  A repeated argument validates each element as it
+is parsed.
 
 A strong type can carry the validator itself, and every member of that type is
 then validated without naming it again:

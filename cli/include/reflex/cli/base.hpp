@@ -2036,6 +2036,26 @@ REFLEX_EXPORT namespace reflex::cli
     return meta::null;
   }
 
+  constexpr auto check_failure =
+      []<typename Text>(Text const& text) -> std::expected<void, std::string> {
+    std::string message{text};
+    if(message.empty())
+    {
+      message = "failed validation";
+    }
+    return std::unexpected(std::move(message));
+  };
+
+  /** @brief the shapes a check may answer with, tried in order
+   *
+   *  - `has_value()` and `error()` — `std::expected` and any type shaped like
+   *    it: disengaged is the failure, `error()` carries the text;
+   *  - `has_value()` and `value()` — `std::optional` and its like: an engaged
+   *    optional *is* the error, holding the text;
+   *  - a `bool` status and `error()` — same polarity as `expected`: false is
+   *    the failure, `error()` carries the text;
+   *  - a bare `bool` — a status with nothing to say.
+   */
   constexpr auto wrap_check_result =
       []<typename R>(R const& result) -> std::expected<void, std::string> {
     if constexpr(requires {
@@ -2047,12 +2067,29 @@ REFLEX_EXPORT namespace reflex::cli
       {
         return {};
       }
-      std::string message{result.error()};
-      if(message.empty())
+      return check_failure(result.error());
+    }
+    else if constexpr(requires {
+                        result.has_value();
+                        result.value();
+                      })
+    {
+      if(not result.has_value())
       {
-        message = "failed validation";
+        return {};
       }
-      return std::unexpected(std::move(message));
+      return check_failure(result.value());
+    }
+    else if constexpr(requires {
+                        static_cast<bool>(result);
+                        result.error();
+                      })
+    {
+      if(static_cast<bool>(result))
+      {
+        return {};
+      }
+      return check_failure(result.error());
     }
     else if constexpr(requires { static_cast<bool>(result); })
     {
@@ -2065,19 +2102,11 @@ REFLEX_EXPORT namespace reflex::cli
     else
     {
       static_assert(
-          false, "a check must return bool, or something with has_value() and error() like "
-                 "std::expected");
+          false, "a check must return bool, an optional (an engaged optional is the error and "
+                 "carries the text), or something with has_value() and error() like std::expected");
     }
   };
 
-  /** @brief run the validator @p Validator against a parsed value
-   *
-   * A validator is called with the parsed value, or with the command before
-   * it, or as a member of the command — the forms a completer takes, in the
-   * same order. It answers either a bool, or something like `std::expected`
-   * whose `error()` becomes the message the user sees; an empty message is
-   * replaced so a failure always reads as one.
-   */
   template <std::meta::info Validator> struct value_validator
   {
     template <typename T, typename Cli>

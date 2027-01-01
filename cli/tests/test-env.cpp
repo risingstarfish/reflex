@@ -62,17 +62,17 @@ public:
   {
     if(value)
     {
-      ::setenv(_name.c_str(), *value, 1);
+      testutils::set_env(_name.c_str(), *value, 1);
     }
     else
     {
-      ::unsetenv(_name.c_str());
+      testutils::unset_env(_name.c_str());
     }
   }
 
   ~scoped_env()
   {
-    ::unsetenv(_name.c_str());
+    testutils::unset_env(_name.c_str());
   }
 
 private:
