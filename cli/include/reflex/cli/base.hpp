@@ -775,6 +775,20 @@ REFLEX_EXPORT namespace reflex::cli
     std::meta::info validator = meta::null;
   };
 
+  /** @brief name an option struct whose variables this command documents
+   *
+   * A command carries only the environment it owns, so a parent that shares its
+   * variables with every sub-command through a base lists none of them in its
+   * own help. Marking a static member with this annotation names an option
+   * struct whose variables are then listed here too. It is a help affordance
+   * alone: the named members are not parsed and the environment is never read
+   * into them, because the runtime never sees this list.
+   */
+  struct document_env
+  {
+    std::meta::info envs = meta::null;
+  };
+
   namespace detail
   {
 
@@ -1693,10 +1707,35 @@ REFLEX_EXPORT namespace reflex::cli
       }
     }
 
+    std::vector<std::meta::info> display_env = env_vars;
+    template for(constexpr auto mem :
+                 define_static_array(meta::members_of_r(I, meta::access_context::unchecked())))
+    {
+      if constexpr(
+          is_variable(mem) and is_static_member(mem) and meta::has_annotation(mem, ^^document_env))
+      {
+        constexpr auto named = meta::annotation_value_of_with<document_env>(mem).envs;
+        if constexpr(named != meta::null)
+        {
+          template for(constexpr auto dm : define_static_array(
+                           meta::members_of_r(named, meta::access_context::unchecked())))
+          {
+            if constexpr(is_nonstatic_data_member(dm) and meta::has_annotation(dm, ^^env))
+            {
+              if(std::ranges::find(display_env, dm) == display_env.end())
+              {
+                display_env.push_back(dm);
+              }
+            }
+          }
+        }
+      }
+    }
+
     return std::tuple{define_static_array(arguments),    define_static_array(options),
                       define_static_array(sub_commands), define_static_array(env_vars),
                       define_static_array(sections),     define_static_array(option_sections),
-                      define_static_array(aliases)};
+                      define_static_array(aliases),      define_static_array(display_env)};
   }
 
   template <std::meta::info I, bool include_install_completion = true> constexpr auto parse()
@@ -1705,7 +1744,9 @@ REFLEX_EXPORT namespace reflex::cli
     static constexpr auto args   = argument_info::from_info_range(std::get<0>(raw));
     static constexpr auto opts   = option_info::from_info_range(std::get<1>(raw));
     static constexpr auto s_cmds = command_info::from_info_range(std::get<2>(raw));
-    static constexpr auto envs   = env_info::from_info_range(std::get<3>(raw));
+    // static constexpr auto envs   = env_info::from_info_range(std::get<3>(raw));
+    // runtime reads from 3
+    static constexpr auto envs = env_info::from_info_range(std::get<7>(raw));
     return std::tuple{args, opts, s_cmds, envs};
   }
 
